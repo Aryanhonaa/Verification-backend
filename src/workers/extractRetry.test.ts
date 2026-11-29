@@ -76,5 +76,20 @@ describe("extract retry", () => {
     assert.equal(calls, 1);
     assert.equal(shouldRetryExtract({ ok: false, raw_text: "" }, false), false);
     assert.equal(shouldRetryExtract({ ok: false, error: "Extraction timed out" }, true), false);
+    assert.equal(shouldRetryExtract({ ok: false, error: "Extraction timed out" }, false, true), true);
+  });
+
+  it("retries one fast-read timeout and keeps the second read", async () => {
+    const results = [
+      { ok: false, error: "Extraction timed out" },
+      { ok: true, raw_text: "Bachelor of Engineering" },
+    ];
+    let calls = 0;
+    const out = await extractWithRetry(async () => results[calls++]!, {
+      retryTimeout: true,
+      scanned: false,
+    });
+    assert.equal(calls, 2);
+    assert.equal(out.raw_text, "Bachelor of Engineering");
   });
 });

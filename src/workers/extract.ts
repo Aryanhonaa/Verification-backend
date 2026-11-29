@@ -56,6 +56,7 @@ export async function processFastExtractJob(documentId: string): Promise<void> {
         retries: 1,
         delayMs: 2000,
         scanned: false,
+        retryTimeout: true,
         onRetry: (error) => {
           console.warn(`[extract] doc=${documentId} ${error} — retrying once`);
         },

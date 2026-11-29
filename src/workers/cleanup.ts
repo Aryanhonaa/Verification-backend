@@ -16,7 +16,9 @@ export async function failStuckExtractions(): Promise<number> {
   const result = await prisma.document.updateMany({
     where: {
       status: { in: ["EXTRACTING", "QUEUED"] },
-      updatedAt: { lt: cutoff },
+      // From upload, not from the last OCR write. Starting a scan refreshes
+      // updatedAt and was hiding files that had already waited 10 minutes.
+      createdAt: { lt: cutoff },
     },
     data: {
       status: "FAILED",
