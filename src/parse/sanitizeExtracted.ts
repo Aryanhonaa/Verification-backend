@@ -57,6 +57,9 @@ export function stripExamBoilerplate(value: string): string {
     )
     .replace(/,?\s*name\s+of\s+the\s+candidate\b[\s\S]*$/i, "")
     .replace(/,?\s*\bsession\b\s*[:\-]?\s*(?:19|20)\d{2}\b[\s\S]*$/i, "")
+    // JNTU marks memo: "… ENGINEERING MM NO.C0864686 Serial No. 21277"
+    .replace(/\bmm\s*no\.?\s*[A-Z0-9\-]+\b/gi, " ")
+    .replace(/\bserial\s*no\.?\s*[A-Z0-9\-]+\b/gi, " ")
     .replace(/[,\s]+$/g, "")
     .replace(/\s+/g, " ")
     .trim();

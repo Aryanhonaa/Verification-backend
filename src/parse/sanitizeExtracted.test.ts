@@ -31,6 +31,15 @@ describe("sanitizeDegreeTitle", () => {
   it("returns null for empty junk", () => {
     assert.equal(sanitizeDegreeTitle("  {}  "), null);
   });
+
+  it("strips JNTU MM NO and Serial No leftovers", () => {
+    assert.equal(
+      sanitizeDegreeTitle(
+        "B. Tech. ELECTRONICS & COMMUNICATION ENGINEERING MM NO.C0864686 Serial No. 21277",
+      ),
+      "B. Tech. ELECTRONICS & COMMUNICATION ENGINEERING",
+    );
+  });
 });
 
 describe("sanitizeEducationExtract", () => {
