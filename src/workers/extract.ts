@@ -8,10 +8,17 @@ import { correctOcrEducationText } from "../parse/ocrCorrect.js";
 import { ensureClientNameFromCv } from "../lib/clientName.js";
 import type { DocumentFormat } from "@prisma/client";
 import { LATERAL_FIELD, priorStudyDocumentIds } from "../assess/lateralEntry.js";
+import { getOcrQueue, ocrJobId } from "../lib/queues.js";
 import { extractWithRetry } from "./extractRetry.js";
+import {
+  decideExtractStep,
+  shouldStartFastExtract,
+  shouldStartOcrExtract,
+} from "./extractRoute.js";
 
 export type ExtractorResult = {
   ok: boolean;
+  needs_ocr?: boolean;
   raw_text?: string;
   method?: string;
   ocr_confidence?: number | null;
@@ -19,9 +26,66 @@ export type ExtractorResult = {
   error?: string;
 };
 
-export async function processExtractJob(documentId: string): Promise<void> {
+const FAST_EXTRACT_TIMEOUT_MS = 60_000;
+
+/** Native PDF / DOCX. A scan is moved to the OCR queue and this slot is released. */
+export async function processFastExtractJob(documentId: string): Promise<void> {
   const doc = await prisma.document.findUnique({ where: { id: documentId } });
-  if (!doc) return;
+  if (!doc || !shouldStartFastExtract(doc.status)) return;
+  const claimed = await prisma.document.updateMany({
+    where: { id: documentId, status: { in: ["QUEUED", "FAILED"] } },
+    data: { status: "EXTRACTING", error: null },
+  });
+  if (claimed.count === 0) return;
+
+  if (doc.format === "PNG" || doc.format === "JPG") {
+    await enqueueOcr(documentId);
+    return;
+  }
+
+  let done = false;
+  try {
+    const bytes = await loadBlob(documentId);
+    if (!bytes) {
+      await markExtractFailed(documentId, "please re-upload");
+      return;
+    }
+    const result = await extractWithRetry(
+      () => callExtractor(bytes, doc.format, doc.originalName, "/extract-text-fast", FAST_EXTRACT_TIMEOUT_MS),
+      {
+        retries: 1,
+        delayMs: 2000,
+        scanned: false,
+        onRetry: (error) => {
+          console.warn(`[extract] doc=${documentId} ${error} — retrying once`);
+        },
+      },
+    );
+    const step = decideExtractStep(result);
+    if (step === "ocr") {
+      console.log(`[extract] doc=${documentId} needs OCR — queued`);
+      await enqueueOcr(documentId);
+      return;
+    }
+    if (step === "fail") {
+      await markExtractFailed(documentId, result.error ?? "Extraction produced no text", result);
+      return;
+    }
+    await saveExtractedText(doc, documentId, result);
+    done = true;
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await markExtractFailed(documentId, message);
+    throw err;
+  } finally {
+    if (done) await deleteBlob(documentId).catch(() => undefined);
+  }
+}
+
+/** One scan at a time. Does not run for a document that is already Ready. */
+export async function processOcrExtractJob(documentId: string): Promise<void> {
+  const doc = await prisma.document.findUnique({ where: { id: documentId } });
+  if (!doc || !shouldStartOcrExtract(doc.status)) return;
 
   await prisma.document.update({
     where: { id: documentId },
@@ -45,7 +109,7 @@ export async function processExtractJob(documentId: string): Promise<void> {
 
     const fileBytes = bytes;
     const result = await extractWithRetry(
-      () => callExtractor(fileBytes, doc.format, doc.originalName),
+      () => callExtractor(fileBytes, doc.format, doc.originalName, "/extract-text", config.extractTimeoutMs),
       {
         retries: 1,
         delayMs: 5000,
@@ -60,60 +124,15 @@ export async function processExtractJob(documentId: string): Promise<void> {
         },
       },
     );
-    if (!result.ok || !(result.raw_text ?? "").trim()) {
-      await prisma.document.update({
-        where: { id: documentId },
-        data: {
-          status: "FAILED",
-          error: result.error ?? "Extraction produced no text",
-          text: result.raw_text ?? null,
-          extractionMethod: result.method ?? null,
-          ocrConfidence:
-            result.ocr_confidence != null ? result.ocr_confidence : null,
-        },
-      });
+    if (decideExtractStep(result) !== "text") {
+      await markExtractFailed(documentId, result.error ?? "Extraction produced no text", result);
       return;
     }
-
-    // Per-page OCR warnings from the extractor (e.g. a page read with low
-    // confidence or skipped) are kept in the worker log.
-    for (const w of result.warnings ?? []) {
-      console.warn(`[extract] doc=${documentId} warning: ${w}`);
-    }
-
-    const { text: cleaned } = correctOcrEducationText(
-      result.raw_text ?? "",
-      documentId,
-    );
-
-    await prisma.document.update({
-      where: { id: documentId },
-      data: {
-        status: "DONE",
-        text: cleaned,
-        extractionMethod: result.method ?? "unknown",
-        ocrConfidence:
-          result.ocr_confidence != null ? result.ocr_confidence : null,
-        error: null,
-      },
-    });
+    await saveExtractedText(doc, documentId, result);
     done = true;
-
-    // An earlier study's transcript (lateral entry) does not change the reads.
-    if (!(await isPriorStudyDoc(doc.caseId, documentId))) {
-      await markReadsStale(doc.caseId);
-    }
-
-    // Clients page name from CV or transcript/certificate OCR text (no LLM).
-    if (doc.type === "CV" || doc.type === "TRANSCRIPT" || doc.type === "CERTIFICATE") {
-      await ensureClientNameFromCv(doc.caseId);
-    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    await prisma.document.update({
-      where: { id: documentId },
-      data: { status: "FAILED", error: message },
-    });
+    await markExtractFailed(documentId, message);
     throw err;
   } finally {
     // Keep the bytes when the read failed so Retry can queue it again.
@@ -129,10 +148,69 @@ function extractorDispatcher(): Agent {
 
 let dispatcher: Agent | null = null;
 
+async function enqueueOcr(documentId: string): Promise<void> {
+  const queue = getOcrQueue();
+  const jobId = ocrJobId(documentId);
+  const existing = await queue.getJob(jobId);
+  if (existing) {
+    const state = await existing.getState();
+    if (state === "active" || state === "waiting" || state === "delayed") return;
+    await existing.remove().catch(() => undefined);
+  }
+  await queue.add("ocr", { documentId }, { jobId });
+}
+
+async function markExtractFailed(
+  documentId: string,
+  error: string,
+  result?: ExtractorResult,
+): Promise<void> {
+  await prisma.document.update({
+    where: { id: documentId },
+    data: {
+      status: "FAILED",
+      error,
+      text: result?.raw_text ?? null,
+      extractionMethod: result?.method ?? null,
+      ocrConfidence:
+        result?.ocr_confidence != null ? result.ocr_confidence : null,
+    },
+  });
+}
+
+async function saveExtractedText(
+  doc: { caseId: string; type: string },
+  documentId: string,
+  result: ExtractorResult,
+): Promise<void> {
+  for (const w of result.warnings ?? []) {
+    console.warn(`[extract] doc=${documentId} warning: ${w}`);
+  }
+  const { text: cleaned } = correctOcrEducationText(result.raw_text ?? "", documentId);
+  await prisma.document.update({
+    where: { id: documentId },
+    data: {
+      status: "DONE",
+      text: cleaned,
+      extractionMethod: result.method ?? "unknown",
+      ocrConfidence: result.ocr_confidence != null ? result.ocr_confidence : null,
+      error: null,
+    },
+  });
+  if (!(await isPriorStudyDoc(doc.caseId, documentId))) {
+    await markReadsStale(doc.caseId);
+  }
+  if (doc.type === "CV" || doc.type === "TRANSCRIPT" || doc.type === "CERTIFICATE") {
+    await ensureClientNameFromCv(doc.caseId);
+  }
+}
+
 async function callExtractor(
   bytes: Buffer,
   format: DocumentFormat,
   originalName: string,
+  path: "/extract-text" | "/extract-text-fast",
+  timeoutMs: number,
 ): Promise<ExtractorResult> {
   const filename = originalName.includes(".")
     ? originalName
@@ -144,10 +222,10 @@ async function callExtractor(
   );
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), config.extractTimeoutMs);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     dispatcher ??= extractorDispatcher();
-    const res = await undiciFetch(`${config.extractorUrl}/extract-text`, {
+    const res = await undiciFetch(`${config.extractorUrl}${path}`, {
       method: "POST",
       body: form,
       signal: controller.signal,

@@ -1,6 +1,7 @@
 import { Worker } from "bullmq";
 import { config } from "./config.js";
 import {
+  EXTRACT_OCR_QUEUE,
   EXTRACT_QUEUE,
   redisConnection,
   closeQueues,
@@ -10,9 +11,9 @@ import { closeRedis } from "./lib/redis.js";
 import {
   clearOrphanExtractJobs,
   failStuckExtractions,
-  requeueAbandonedExtractions,
+  resetExtractBacklog,
 } from "./workers/cleanup.js";
-import { processExtractJob } from "./workers/extract.js";
+import { processFastExtractJob, processOcrExtractJob } from "./workers/extract.js";
 
 async function main() {
   if (!config.databaseUrl) {
@@ -28,9 +29,9 @@ async function main() {
         `active=${cleared.counts.active ?? 0} delayed=${cleared.counts.delayed ?? 0} ` +
         `failed=${cleared.counts.failed ?? 0} orphansRemoved=${cleared.removed}`,
     );
-    const requeued = await requeueAbandonedExtractions();
+    const requeued = await resetExtractBacklog();
     if (requeued > 0) {
-      console.log(`[extract] requeued ${requeued} documents left without a waiting job`);
+      console.log(`[extract] requeued ${requeued} documents still Processing`);
     }
     const stuck = await failStuckExtractions();
     if (stuck > 0) console.log(`[cleanup] marked ${stuck} stuck extractions failed on boot`);
@@ -38,31 +39,42 @@ async function main() {
     console.error("[extract] boot cleanup failed:", err);
   }
 
+  const workerOptions = {
+    connection,
+    lockDuration: 120_000,
+    stalledInterval: 30_000,
+    maxStalledCount: 2,
+  };
   const extractWorker = new Worker(
     EXTRACT_QUEUE,
     async (job) => {
       const documentId = String(
         (job.data as { documentId?: string }).documentId ?? job.id,
       );
-      await processExtractJob(documentId);
+      await processFastExtractJob(documentId);
     },
-    {
-      connection,
-      concurrency: config.extractConcurrency,
-      // Renewed while the job runs. A dead worker's job returns after 2 minutes
-      // instead of sitting active for the whole OCR timeout.
-      lockDuration: 120_000,
-      stalledInterval: 30_000,
-      maxStalledCount: 2,
+    { ...workerOptions, concurrency: config.extractConcurrency },
+  );
+  const ocrWorker = new Worker(
+    EXTRACT_OCR_QUEUE,
+    async (job) => {
+      const documentId = String(
+        (job.data as { documentId?: string }).documentId ?? job.id,
+      );
+      await processOcrExtractJob(documentId);
     },
+    { ...workerOptions, concurrency: config.ocrConcurrency },
   );
 
   extractWorker.on("failed", (job, err) => {
     console.error(`[extract] failed ${job?.id}:`, err.message);
   });
+  ocrWorker.on("failed", (job, err) => {
+    console.error(`[extract-ocr] failed ${job?.id}:`, err.message);
+  });
 
   console.log(
-    `Extract worker started (concurrency=${config.extractConcurrency}). Read/parse runs synchronously in the API.`,
+    `Extract worker started (text concurrency=${config.extractConcurrency}, ocr concurrency=${config.ocrConcurrency}).`,
   );
 
   const cleanupTimer = setInterval(() => {
@@ -76,6 +88,7 @@ async function main() {
   const shutdown = async () => {
     clearInterval(cleanupTimer);
     await extractWorker.close();
+    await ocrWorker.close();
     await closeQueues();
     await closeRedis();
     await prisma.$disconnect();

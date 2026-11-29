@@ -14,7 +14,7 @@ import { CLIENT_NAME_FIELD } from "../lib/clientName.js";
 import { FIELD_OF_STUDY_FIELD } from "../assess/awardDetails.js";
 import { caseBusinessDegree } from "../assess/businessDegree.js";
 import { prisma } from "../lib/prisma.js";
-import { getExtractQueue } from "../lib/queues.js";
+import { getExtractQueue, getOcrQueue, ocrJobId } from "../lib/queues.js";
 import { withCurrentScoring } from "../risk/scoreRisk.js";
 import type { RiskAssessmentResult } from "../risk/schemas.js";
 
@@ -238,6 +238,9 @@ export const clientRoutes: FastifyPluginAsync = async (app) => {
         deleteBlob(docId).catch(() => undefined),
         getExtractQueue()
           .remove(docId)
+          .catch(() => undefined),
+        getOcrQueue()
+          .remove(ocrJobId(docId))
           .catch(() => undefined),
       ]),
     );

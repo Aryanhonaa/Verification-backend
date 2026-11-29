@@ -2,7 +2,7 @@ import { config } from "../config.js";
 import { loadBlob } from "../lib/blob.js";
 import { reextractJobId } from "../lib/documentSlot.js";
 import { prisma } from "../lib/prisma.js";
-import { getExtractQueue } from "../lib/queues.js";
+import { getExtractQueue, getOcrQueue } from "../lib/queues.js";
 
 export const STUCK_EXTRACT_ERROR =
   "Extraction took too long and was stopped. Use Retry, or upload the file again if Retry says it expired.";
@@ -61,6 +61,36 @@ export async function clearOrphanExtractJobs(): Promise<{
     }
   }
   return { removed, counts };
+}
+
+/**
+ * Drop every extract job, including ones still locked by the previous worker,
+ * then queue each document that is still Processing. Runs once on boot,
+ * before this process starts taking jobs.
+ */
+export async function resetExtractBacklog(): Promise<number> {
+  await getExtractQueue().obliterate({ force: true }).catch(() => undefined);
+  await getOcrQueue().obliterate({ force: true }).catch(() => undefined);
+  const docs = await prisma.document.findMany({
+    where: { status: { in: ["QUEUED", "EXTRACTING"] } },
+    select: { id: true },
+  });
+  let n = 0;
+  for (const doc of docs) {
+    const blob = await loadBlob(doc.id);
+    if (!blob) continue;
+    await prisma.document.update({
+      where: { id: doc.id },
+      data: { status: "QUEUED", error: null },
+    });
+    await getExtractQueue().add(
+      "extract",
+      { documentId: doc.id },
+      { jobId: doc.id },
+    );
+    n += 1;
+  }
+  return n;
 }
 
 /**

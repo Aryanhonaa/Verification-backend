@@ -2,6 +2,11 @@ import { Queue, type ConnectionOptions } from "bullmq";
 import { config } from "../config.js";
 
 export const EXTRACT_QUEUE = "extract";
+export const EXTRACT_OCR_QUEUE = "extract-ocr";
+
+export function ocrJobId(documentId: string): string {
+  return `ocr-${documentId}`;
+}
 
 export function redisConnection(): ConnectionOptions {
   const url = new URL(config.redisUrl);
@@ -16,23 +21,37 @@ export function redisConnection(): ConnectionOptions {
 }
 
 let extractQueue: Queue | null = null;
+let ocrQueue: Queue | null = null;
+
+function queueOptions() {
+  return {
+    connection: redisConnection(),
+    defaultJobOptions: {
+      attempts: config.extractAttempts,
+      backoff: { type: "exponential" as const, delay: 3000 },
+      removeOnComplete: { count: 200 },
+      removeOnFail: { count: 500 },
+    },
+  };
+}
 
 export function getExtractQueue(): Queue {
   if (!extractQueue) {
-    extractQueue = new Queue(EXTRACT_QUEUE, {
-      connection: redisConnection(),
-      defaultJobOptions: {
-        attempts: config.extractAttempts,
-        backoff: { type: "exponential", delay: 3000 },
-        removeOnComplete: { count: 200 },
-        removeOnFail: { count: 500 },
-      },
-    });
+    extractQueue = new Queue(EXTRACT_QUEUE, queueOptions());
   }
   return extractQueue;
 }
 
+export function getOcrQueue(): Queue {
+  if (!ocrQueue) {
+    ocrQueue = new Queue(EXTRACT_OCR_QUEUE, queueOptions());
+  }
+  return ocrQueue;
+}
+
 export async function closeQueues(): Promise<void> {
   await extractQueue?.close();
+  await ocrQueue?.close();
   extractQueue = null;
+  ocrQueue = null;
 }
