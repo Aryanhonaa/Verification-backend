@@ -167,7 +167,7 @@ model Document {
   case         Case          @relation(fields: [caseId], references: [id], onDelete: Cascade)
   fieldSources FieldSource[]
 
-  @@unique([caseId, sha256])
+  @@unique([caseId, type, degreeLevel, sha256])
   @@index([caseId])
   @@index([caseId, type, degreeLevel])
   @@index([status])

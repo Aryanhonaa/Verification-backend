@@ -3,7 +3,13 @@ import { describe, it } from "node:test";
 import { assessExtractedSubjects } from "./assessCase.js";
 import { flattenRubricSubjects, loadRubric } from "./loadRubric.js";
 import { matchOptionsForRubric, matchSubjectsSync } from "./matchSubjects.js";
-import { combineResultCards, isSubjectMarksTable, parseResultCard } from "./resultCard.js";
+import {
+  certificateReadsAsTranscript,
+  combineResultCards,
+  isSubjectMarksTable,
+  isUniversityMarksMemo,
+  parseResultCard,
+} from "./resultCard.js";
 import type { ExtractedSubjectRow } from "./schemas.js";
 import { usableTranscripts } from "./transcriptData.js";
 
@@ -107,6 +113,28 @@ describe("result card marks tables", () => {
       { id: "plain", type: "CERTIFICATE", status: "DONE", text: "Awarded a diploma.", degreeLevel: "diploma", createdAt: now },
     ];
     assert.deepEqual(usableTranscripts(docs).map((d) => d.id), ["c1"]);
+
+    const memo = [
+      "JAWAHARLAL NEHRU TECHNOLOGICAL UNIVERSITY",
+      "CONSOLIDATED MARKS MEMORANDUM",
+      "Subject Code | Subject Name | Credits | Grade Points | Internal Marks | External Marks",
+      "15A54301 ELECTRONIC CIRCUITS 4 9",
+    ].join("\n");
+    const certificate = {
+      id: "memo",
+      type: "CERTIFICATE",
+      status: "DONE",
+      text: memo,
+      degreeLevel: "bachelor",
+      createdAt: now,
+    };
+    assert.equal(isUniversityMarksMemo(memo), true);
+    assert.equal(isSubjectMarksTable(memo), false);
+    assert.equal(parseResultCard(memo), null);
+    assert.equal(certificateReadsAsTranscript("This is to certify that the candidate was awarded a diploma."), false);
+    assert.deepEqual(usableTranscripts([certificate]).map((d) => d.id), ["memo"]);
+    const transcript = { ...certificate, id: "t", type: "TRANSCRIPT" };
+    assert.deepEqual(usableTranscripts([certificate, transcript]).map((d) => d.id), ["t"]);
 
     const rows = [YEAR1, YEAR2, YEAR3].flatMap(
       (text, i) => parseResultCard(text, { documentId: `c${i}`, qualification: "diploma" })!.subjects,

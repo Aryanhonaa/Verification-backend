@@ -12,6 +12,7 @@ import type {
   ExperienceExtract,
   PerSourceEducation,
 } from "./schemas.js";
+import { finalExamYear } from "../assess/qualificationYear.js";
 import { parseResultCard, resultCardTitle } from "../assess/resultCard.js";
 import { sanitizeDegreeTitle } from "./sanitizeExtracted.js";
 
@@ -544,6 +545,11 @@ function extractYears(text: string): {
     // Do not set end from admission academic-year pair
   }
 
+  const admissionShort = text.match(
+    /\b(?:year\s+of\s+admission|academic\s+year)\s*[:\-.]?\s*((?:19|20)\d{2})\s*[-/]\s*\d{2}\b/i,
+  );
+  if (admissionShort?.[1]) start = start ?? admissionShort[1];
+
   const session = text.match(
     /\b(?:session|batch)\s*[:\-.]?\s*((?:19|20)\d{2})\s*[-–—/to]+\s*((?:19|20)\d{2})/i,
   );
@@ -576,6 +582,10 @@ function extractYears(text: string): {
     /\b(?:month\s*&\s*year\s+of\s+final\s+exam|final\s+exam)\s*[:\-.]?\s*[A-Za-z]+,?\s*((?:19|20)\d{2})/i,
   );
   if (finalExam?.[1]) end = end ?? finalExam[1];
+
+  // Final examination / issue date beats an admission year (2014-15 vs April 2018).
+  const issued = finalExamYear(text);
+  if (issued) end = String(issued);
 
   // CV education date range (year-year or Mon YYYY – Mon YYYY)
   if (!start || !end) {

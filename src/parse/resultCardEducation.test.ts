@@ -81,6 +81,60 @@ describe("PBTE result card education read", () => {
     assert.equal(aligned[0]!.extract.statedDuration, "3 years");
   });
 
+  it("treats a clipped college name on the same registration as one institution", () => {
+    const full = "GOVERNMENT COLLEGE OF TECHNOLOGY, NIGAR PHATTAK";
+    const clipped = "GOVERNMENT COLLEGE OF TECHNOLOGY, NIGAR PHATTAK NER DPS";
+    const labeled = [
+      { id: "y1", text: card("FIRST", 2015), institution: full },
+      { id: "y2", text: card("SECOND", 2016), institution: clipped },
+      { id: "y3", text: card("THIRD", 2017), institution: full },
+    ];
+    const aligned = alignResultCardSources(
+      labeled.map((row) => {
+        const next = source(row.id, row.text);
+        next.extract.institution = row.institution;
+        return next;
+      }),
+      new Map(labeled.map((row) => [row.id, row.text])),
+    );
+    const merged = mergeEducation(aligned);
+    assert.equal(merged.fields.institution.conflict, false);
+    assert.equal(merged.fields.institution.value, full);
+
+    const onceEach = labeled.slice(0, 2).map((row) => {
+      const next = source(row.id, row.text);
+      next.extract.institution = row.institution;
+      return next;
+    });
+    const tied = mergeEducation(
+      alignResultCardSources(onceEach, new Map(labeled.slice(0, 2).map((row) => [row.id, row.text]))),
+    );
+    assert.equal(tied.fields.institution.conflict, false);
+    assert.equal(tied.fields.institution.value, clipped);
+  });
+
+  it("keeps two different colleges on the same registration as a conflict", () => {
+    const cities = [
+      "GOVERNMENT COLLEGE OF TECHNOLOGY, GUJRANWALA",
+      "GOVERNMENT COLLEGE OF TECHNOLOGY, NIGAR PHATTAK",
+    ];
+    const labeled = [
+      { id: "y1", text: card("FIRST", 2015), institution: cities[0]! },
+      { id: "y2", text: card("SECOND", 2016), institution: cities[1]! },
+    ];
+    const merged = mergeEducation(
+      alignResultCardSources(
+        labeled.map((row) => {
+          const next = source(row.id, row.text);
+          next.extract.institution = row.institution;
+          return next;
+        }),
+        new Map(labeled.map((row) => [row.id, row.text])),
+      ),
+    );
+    assert.equal(merged.fields.institution.conflict, true);
+  });
+
   it("does not treat yearly examination titles as conflicting awards", () => {
     const titled = (year: number) =>
       `DIPLOMA OF ASSOCIATE ENGINEER, FIRST ANNUAL EXAMINATION, ${year} Name of the Candidate`;

@@ -443,6 +443,10 @@ export async function assessCase(
     cacheable = resolved.cacheable;
   }
 
+  if (!extracted.length) {
+    return emptyNoMatch("No subjects found in the transcript.");
+  }
+
   // Lateral entry (before Gate 1): route, answers and the earlier study's subjects.
   const lateral = lateralEntryForCase({
     infos: qualificationInfos,
@@ -1836,32 +1840,8 @@ export function gateBlockedResult(
   };
 }
 
-function emptyNoMatch(explanation: string): AssessmentResult {
-  const rubrics = loadAllAcademicRubrics();
-  const rubric = rubrics[0] ?? loadRubric("chemical-engineer");
-  const missingSubjects: MissingSubjectsByTier = {
-    tier1: scoringSubjects(rubric, "tier1").map((s) => s.name),
-    tier2: scoringSubjects(rubric, "tier2").map((s) => s.name),
-  };
-  const candidate: AnzscoCandidate = {
-    anzscoCode: rubric.anzscoCode,
-    title: rubric.title,
-    foundationalMatched: 0,
-    foundationalExpected: rubric.tiers.tier1.scoreDenominator,
-    foundationalPct: 0,
-    coreMatched: 0,
-    coreExpected: rubric.tiers.tier2.scoreDenominator,
-    corePct: 0,
-    tier3GateMet: false,
-    confidence: null,
-    confidenceScore: 0,
-    determination: "no_match",
-    recommended: false,
-    matches: [],
-    missingSubjects,
-    unmatched: [],
-    subjectCatalog: buildSubjectCatalog(rubric),
-  };
+export function emptyNoMatch(explanation: string): AssessmentResult {
+  const missingSubjects: MissingSubjectsByTier = { tier1: [], tier2: [] };
   return {
     anzscoCode: null,
     title: null,
@@ -1870,10 +1850,10 @@ function emptyNoMatch(explanation: string): AssessmentResult {
     confidenceScore: 0,
     determination: "no_match",
     foundationalMatched: 0,
-    foundationalExpected: rubric.tiers.tier1.scoreDenominator,
+    foundationalExpected: 0,
     foundationalPct: 0,
     coreMatched: 0,
-    coreExpected: rubric.tiers.tier2.scoreDenominator,
+    coreExpected: 0,
     corePct: 0,
     tier1Outcome: null,
     tier2Outcome: null,
@@ -1888,7 +1868,7 @@ function emptyNoMatch(explanation: string): AssessmentResult {
       label: "Matched using: no transcript available",
     },
     mastersFallbackUsed: false,
-    candidates: [candidate],
+    candidates: [],
     extractedSubjects: [],
     explanation,
   };

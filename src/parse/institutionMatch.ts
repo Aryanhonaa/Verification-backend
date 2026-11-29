@@ -67,3 +67,66 @@ export function isLikelyAcronymMatch(a: string, b: string): boolean {
 
   return false;
 }
+
+/** Same college with a clipped or extended tail, not two colleges that share a prefix. */
+export function sameInstitution(a: string, b: string): boolean {
+  const left = normalizeInstitutionCore(a);
+  const right = normalizeInstitutionCore(b);
+  if (!left || !right) return false;
+  if (left === right) return true;
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  return shorter.length >= 20 && longer.includes(shorter);
+}
+
+/** Most frequent spelling, then the longest. */
+export function preferredInstitution(names: Array<string | null | undefined>): string | null {
+  const values = names
+    .map((name) => name?.replace(/\s+/g, " ").trim() ?? "")
+    .filter((name) => name.length > 0);
+  if (!values.length) return null;
+  const counts = new Map<string, number>();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts.entries()].sort(
+    (a, b) => b[1] - a[1] || b[0].length - a[0].length || a[0].localeCompare(b[0]),
+  )[0]![0];
+}
+
+/**
+ * Map each spelling to one name when the spellings are the same college.
+ * A different college is left as its own spelling.
+ */
+export function unifyNearInstitutions(
+  names: Array<string | null | undefined>,
+): Map<string, string> {
+  const values = names
+    .map((name) => name?.replace(/\s+/g, " ").trim() ?? "")
+    .filter((name) => name.length > 0);
+  const unique = [...new Set(values)];
+  const parent = new Map(unique.map((value) => [value, value]));
+  const find = (value: string): string => {
+    const current = parent.get(value) ?? value;
+    if (current === value) return value;
+    const root = find(current);
+    parent.set(value, root);
+    return root;
+  };
+  for (let i = 0; i < unique.length; i++) {
+    for (let j = i + 1; j < unique.length; j++) {
+      if (sameInstitution(unique[i]!, unique[j]!)) parent.set(find(unique[i]!), find(unique[j]!));
+    }
+  }
+  const groups = new Map<string, string[]>();
+  for (const value of values) {
+    const root = find(value);
+    const list = groups.get(root) ?? [];
+    list.push(value);
+    groups.set(root, list);
+  }
+  const chosen = new Map<string, string>();
+  for (const list of groups.values()) {
+    const pick = preferredInstitution(list);
+    if (!pick) continue;
+    for (const value of new Set(list)) chosen.set(value, pick);
+  }
+  return chosen;
+}

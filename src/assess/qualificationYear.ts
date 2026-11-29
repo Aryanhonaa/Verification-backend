@@ -12,9 +12,40 @@ function clampYear(n: number): number | null {
   return y;
 }
 
+const FINAL_EXAM_LABEL =
+  /\b(?:month\s*(?:&|and)\s*year\s+of\s+(?:the\s+)?(?:final\s+)?exam(?:ination)?|date\s+of\s+(?:the\s+)?final\s+exam(?:ination)?|final\s+exam(?:ination)?|date\s+of\s+(?:issue|passing|publication)|issued\s+on|year\s+of\s+(?:passing|award))\b([^.\n]{0,80})/gi;
+
+/** Year of the final examination, issue date, or passing date. Admission years are ignored. */
+export function finalExamYear(text: string | null | undefined): number | null {
+  if (!text) return null;
+  let found: number | null = null;
+  for (const match of text.matchAll(FINAL_EXAM_LABEL)) {
+    const years = [...(match[1] ?? "").matchAll(YEAR_RE)]
+      .map((m) => clampYear(Number(m[1])))
+      .filter((y): y is number => y != null);
+    const year = years.at(-1) ?? null;
+    if (year) found = year;
+  }
+  return found;
+}
+
+/** Drop "2014-15" admission shorthand when a real completion year is also printed. */
+function completionYears(text: string): number[] {
+  const years = [...text.matchAll(YEAR_RE)].map((m) => Number(m[1]));
+  const shorthand = new Set(
+    [...text.matchAll(/\b((?:19|20)\d{2})\s*[-/]\s*\d{2}\b/g)].map((m) => Number(m[1])),
+  );
+  const rangeEnds = new Set(
+    [...text.matchAll(/\b(?:19|20)\d{2}\s*[-–—/]+\s*((?:19|20)\d{2})\b/g)].map((m) => Number(m[1])),
+  );
+  const kept = years.filter((y) => !shorthand.has(y) || rangeEnds.has(y));
+  return kept.length ? kept : years;
+}
+
 /**
  * Completion year from printed graduation / session-end text (last year in a
- * range). Returns null when nothing readable is present.
+ * range). A final examination or issue date wins over an admission year.
+ * Returns null when nothing readable is present.
  */
 export function parseCompletionYear(
   ...chunks: Array<string | number | null | undefined>
@@ -27,6 +58,8 @@ export function parseCompletionYear(
       continue;
     }
     const text = String(chunk);
+    const issued = finalExamYear(text);
+    if (issued) return issued;
     const grad = text.match(
       /\b(?:date\s+of\s+graduation|successfully\s+completed[^\n]{0,80}?on|month\s*&\s*year\s+of\s+final\s+exam|graduated)\s*[:\-.]?\s*[^\n]{0,40}?((?:19|20)\d{2})/i,
     );
@@ -41,7 +74,7 @@ export function parseCompletionYear(
       const y = clampYear(Number(session[1]));
       if (y) return y;
     }
-    const years = [...text.matchAll(YEAR_RE)].map((m) => Number(m[1]));
+    const years = completionYears(text);
     if (years.length === 1) {
       const y = clampYear(years[0]!);
       if (y) return y;

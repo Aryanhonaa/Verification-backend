@@ -32,6 +32,7 @@ import {
 } from "./extractSubjects.js";
 import {
   combineResultCards,
+  certificateReadsAsTranscript,
   isSubjectMarksTable,
   parseResultCard,
   subjectsFromMarksTables,
@@ -223,14 +224,20 @@ export function usableTranscripts<T extends TranscriptDoc & { type: string; stat
   /** Prior-study transcripts (lateral entry): never part of the qualification's own subjects. */
   exclude?: ReadonlySet<string>,
 ): T[] {
+  const finished = documents.filter(
+    (d) => d.status === "DONE" && !!d.text?.trim() && !exclude?.has(d.id),
+  );
+  const transcriptLevels = new Set(
+    finished.filter((d) => d.type === "TRANSCRIPT").map((d) => d.degreeLevel ?? ""),
+  );
   return sortTranscripts(
-    documents.filter(
-      (d) =>
-        d.status === "DONE" &&
-        d.text?.trim() &&
-        !exclude?.has(d.id) &&
-        (d.type === "TRANSCRIPT" || (d.type === "CERTIFICATE" && isSubjectMarksTable(d.text))),
-    ),
+    finished.filter((d) => {
+      if (d.type === "TRANSCRIPT") return true;
+      if (d.type !== "CERTIFICATE") return false;
+      // A marks-table certificate fills an empty Transcript slot only.
+      if (transcriptLevels.has(d.degreeLevel ?? "")) return false;
+      return certificateReadsAsTranscript(d.text);
+    }),
   );
 }
 

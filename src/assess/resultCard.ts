@@ -53,6 +53,27 @@ export function isSubjectMarksTable(text: string | null | undefined): boolean {
   );
 }
 
+/**
+ * A university marks memo / grade sheet (JNTU and the same layout). It is not
+ * a PBTE result card, so the subject reader still uses the transcript path.
+ */
+export function isUniversityMarksMemo(text: string | null | undefined): boolean {
+  if (!text || isSubjectMarksTable(text)) return false;
+  const memo =
+    /\b(?:consolidated\s+)?marks?\s+memo(?:randum)?\b|\bmemorandum\s+of\s+marks\b|\bgrade\s+sheet\b|\bconsolidated\s+grade\b/i.test(
+      text,
+    );
+  const subject = /\bsubject\s*(?:code|name|title)?\b/i.test(text);
+  const scored =
+    /\b(?:credits?|grade\s*points?|internal\s+marks?|external\s+marks?|marks?\s+secured)\b/i.test(text);
+  return memo && subject && scored;
+}
+
+/** A certificate page that should be read as a transcript. */
+export function certificateReadsAsTranscript(text: string | null | undefined): boolean {
+  return isSubjectMarksTable(text) || isUniversityMarksMemo(text);
+}
+
 function titleCase(value: string): string {
   return value
     .toLowerCase()

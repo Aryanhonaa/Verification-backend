@@ -357,6 +357,11 @@ export async function saveManualSelection(
   await saveSourceRow(caseId, next.source);
 }
 
+/** Manual selection and risk both stop when the case has no saved subjects. */
+export function rejectWithoutSubjects(subjectCount: number): NoSavedSubjectsError | null {
+  return subjectCount > 0 ? null : new NoSavedSubjectsError();
+}
+
 /** Raised by a saved-subjects-only run when the case has no saved subjects. */
 export class NoSavedSubjectsError extends Error {
   constructor() {

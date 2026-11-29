@@ -6,6 +6,7 @@ import { detectFormatFromBytes } from "../lib/formats.js";
 import { prisma } from "../lib/prisma.js";
 import { getExtractQueue } from "../lib/queues.js";
 import { checkRateLimit } from "../lib/rateLimit.js";
+import { documentInSlot, readySibling } from "../lib/documentSlot.js";
 import { isUniqueViolation } from "../lib/publicError.js";
 import { markReadsStale } from "../workers/extract.js";
 import { PRIOR_STUDY_ROLE } from "../assess/lateralEntry.js";
@@ -166,12 +167,19 @@ export const documentRoutes: FastifyPluginAsync = async (app) => {
       }
     }
 
-    const existing = await prisma.document.findFirst({
+    // Same bytes in this slot are the existing document. The same bytes in
+    // another slot (Certificate, then Transcript) are stored again for that slot.
+    const sameHash = await prisma.document.findMany({
       where: { caseId, sha256: hash },
     });
-    if (existing) {
-      return reply.code(200).send({ documentId: existing.id, document: existing, duplicate: true });
+    const slot = { type, degreeLevel, sha256: hash };
+    if (type !== "CV") {
+      const sameSlot = documentInSlot(sameHash, slot);
+      if (sameSlot) {
+        return reply.code(200).send({ documentId: sameSlot.id, document: sameSlot, duplicate: true });
+      }
     }
+    const ready = type === "CV" ? null : readySibling(sameHash, slot);
 
     let doc;
     try {
@@ -183,12 +191,17 @@ export const documentRoutes: FastifyPluginAsync = async (app) => {
           originalName: file.filename || `upload.${format.toLowerCase()}`,
           format,
           sha256: hash,
-          status: "QUEUED",
+          status: ready ? "DONE" : "QUEUED",
+          text: ready?.text ?? null,
+          extractionMethod: ready?.extractionMethod ?? null,
+          ocrConfidence: ready?.ocrConfidence ?? null,
         },
       });
     } catch (err) {
       if (!isUniqueViolation(err)) throw err;
-      const raced = await prisma.document.findFirst({ where: { caseId, sha256: hash } });
+      const raced = await prisma.document.findFirst({
+        where: { caseId, type, degreeLevel, sha256: hash },
+      });
       if (!raced) throw err;
       return reply.code(200).send({ documentId: raced.id, document: raced, duplicate: true });
     }
@@ -196,13 +209,15 @@ export const documentRoutes: FastifyPluginAsync = async (app) => {
     if (priorStudy) await addPriorStudyDocument(caseId, doc.id);
     await storeBlob(doc.id, bytes);
     if (!priorStudy) await markReadsStale(caseId);
-    await getExtractQueue().add(
-      "extract",
-      { documentId: doc.id },
-      { jobId: doc.id },
-    );
-    // Read the earlier study's subjects as soon as the file is processed.
-    if (priorStudy) watchPriorStudyDocument(caseId, doc.id);
+    if (!ready) {
+      await getExtractQueue().add(
+        "extract",
+        { documentId: doc.id },
+        { jobId: doc.id },
+      );
+      // Read the earlier study's subjects as soon as the file is processed.
+      if (priorStudy) watchPriorStudyDocument(caseId, doc.id);
+    }
 
     return reply.code(201).send({ documentId: doc.id, document: doc });
   });

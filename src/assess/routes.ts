@@ -9,6 +9,7 @@ import {
   isEngineeringManager,
   listManualOccupationOptions,
   NoSavedSubjectsError,
+  rejectWithoutSubjects,
   resolveManualOccupation,
   saveManualSelection,
   TelecomNeedsIct60220Error,
@@ -91,6 +92,10 @@ export const assessRoutes: FastifyPluginAsync = async (app) => {
         if (isEngineeringManager(resolved.selection.occupationId)) {
           return reply.code(400).send({ error: EM_CHECK_ONLY });
         }
+        const blocked = rejectWithoutSubjects(
+          await prisma.extractedSubject.count({ where: { caseId: id } }),
+        );
+        if (blocked) return reply.code(409).send({ error: blocked.message });
         if (isTelecomAnzsco(resolved.selection.occupationId)) {
           // Telecom group matching needs ICT60220: stop before saving the choice.
           try {

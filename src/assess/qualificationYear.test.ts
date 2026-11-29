@@ -9,6 +9,7 @@ import {
   yearMultiplier,
 } from "./qualificationYear.js";
 import { assessExtractedSubjects } from "./assessCase.js";
+import { heuristicsEducationFromText } from "../parse/heuristics.js";
 import type { ExtractedSubjectRow } from "./schemas.js";
 
 function row(name: string): ExtractedSubjectRow {
@@ -30,6 +31,22 @@ describe("parseCompletionYear", () => {
     assert.equal(parseCompletionYear("Session: 2013-2017"), 2017);
     assert.equal(parseCompletionYear("completed the programme on 1998"), 1998);
     assert.equal(parseCompletionYear("no dates here"), null);
+    assert.equal(
+      parseCompletionYear(
+        "Year of Admission: 2014-15\nMonth & Year of Final Examination: April 2018",
+      ),
+      2018,
+    );
+    assert.equal(
+      parseCompletionYear("Year of Admission: 2014-15\nDate of Issue: 20/04/2018"),
+      2018,
+    );
+    assert.equal(
+      heuristicsEducationFromText(
+        "Year of Admission: 2014-15\nMonth and Year of Final Examination: April 2018",
+      ).end,
+      "2018",
+    );
   });
 });
 

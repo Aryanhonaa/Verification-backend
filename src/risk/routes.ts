@@ -1,4 +1,5 @@
 import type { FastifyPluginAsync } from "fastify";
+import { NoSavedSubjectsError, rejectWithoutSubjects } from "../assess/manualOccupation.js";
 import { prisma } from "../lib/prisma.js";
 import {
   getStoredRisk,
@@ -17,12 +18,20 @@ export const riskRoutes: FastifyPluginAsync = async (app) => {
     });
     if (!existing) return reply.code(404).send({ error: "Case not found" });
 
+    const blocked = rejectWithoutSubjects(
+      await prisma.extractedSubject.count({ where: { caseId: id } }),
+    );
+    if (blocked) return reply.code(409).send({ error: blocked.message });
+
     try {
       return await runRiskAssessment(id, {
         anzscoCode: body.anzscoCode,
         title: body.title,
       });
     } catch (err) {
+      if (err instanceof NoSavedSubjectsError) {
+        return reply.code(409).send({ error: err.message });
+      }
       const message = err instanceof Error ? err.message : String(err);
       req.log.error({ err }, "risk assessment failed");
       const status =

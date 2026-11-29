@@ -1,5 +1,6 @@
 import { parseCompletionYear } from "../assess/qualificationYear.js";
 import { combineResultCards, parseResultCard } from "../assess/resultCard.js";
+import { unifyNearInstitutions } from "./institutionMatch.js";
 import type { DocumentTypeLabel, PerSourceEducation } from "./schemas.js";
 
 const YEAR_PRIORITY: DocumentTypeLabel[] = ["CERTIFICATE", "TRANSCRIPT", "CV"];
@@ -21,12 +22,18 @@ export function alignResultCardSources(
     parsed.map((row) => row.card).filter((card) => card != null),
   );
   if (!combined) return sources;
+  const group = parsed.filter(
+    (row) => row.card?.registrationNumber === combined.registrationNumber,
+  );
+  const institutionOf = unifyNearInstitutions(group.map((row) => row.source.extract.institution));
   return parsed.map(({ source, card }) => {
     if (!card || card.registrationNumber !== combined.registrationNumber) return source;
+    const institution = source.extract.institution?.replace(/\s+/g, " ").trim() ?? "";
     return {
       ...source,
       extract: {
         ...source.extract,
+        institution: institutionOf.get(institution) ?? source.extract.institution,
         degreeTitle: combined.title,
         end:
           combined.completionYear != null
