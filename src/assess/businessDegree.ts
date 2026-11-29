@@ -1,8 +1,10 @@
 /**
- * Business-degree flag: a Bachelor / Master / Doctorate whose title or field
- * of study is a business subject goes to manual review, not automatic scoring.
- * Matched on the title and field only; an engineering word in either (e.g.
- * "Engineering Management") means it is not flagged.
+ * Business-degree flag, per qualification: a Bachelor / Master / Doctorate
+ * whose own title or field of study is a business subject. With no
+ * engineering qualification on file the case goes to manual review; next to
+ * an engineering qualification it is not used for assessment. Matched on the
+ * title and field only; an engineering word in either (e.g. "Engineering
+ * Management") means it is not flagged.
  */
 
 export type BusinessDegreeFlag = {
@@ -57,10 +59,11 @@ export function businessDegreeOfResult(resultJson: unknown): BusinessDegreeFlag 
 const DEGREE_LEVEL_ORDER = ["phd", "master", "bachelor"] as const;
 
 /**
- * Case-level flag for the Clients list and Approval: Gate 1's flag once the
- * case is assessed, else the same rule on the qualification titles (degrees
- * only; none when an engineering qualification is on file or the assessor
- * ticked an engineering-titled degree).
+ * Case-level manual-review flag for the Clients list and Approval: Gate 1's
+ * flag once the case is assessed, else the same rule on the qualification
+ * titles (degrees only). None when another qualification has an engineering
+ * word, or the engineering-titled tick is set and a non-business degree is on
+ * file (the tick belongs to that degree, never to the business degree).
  */
 export function caseBusinessDegree(input: {
   resultJson?: unknown;
@@ -70,12 +73,19 @@ export function caseBusinessDegree(input: {
 }): BusinessDegreeFlag | null {
   const saved = businessDegreeOfResult(input.resultJson);
   if (saved !== undefined) return saved;
-  if (input.engineeringTitledDegree) return null;
   const fieldOf = (level: string) => input.fieldsOfStudy?.get(level) ?? null;
   const engineeringOnFile = input.qualifications.some((q) =>
     ENGINEERING_WORD.test(`${q.degreeTitle ?? ""} ${fieldOf(q.degreeLevel) ?? ""}`),
   );
   if (engineeringOnFile) return null;
+  const tickedOtherDegree =
+    input.engineeringTitledDegree === true &&
+    input.qualifications.some(
+      (q) =>
+        (DEGREE_LEVEL_ORDER as readonly string[]).includes(q.degreeLevel) &&
+        !businessKeyword(q.degreeTitle, fieldOf(q.degreeLevel)),
+    );
+  if (tickedOtherDegree) return null;
   for (const level of DEGREE_LEVEL_ORDER) {
     const q = input.qualifications.find((x) => x.degreeLevel === level);
     const flag = q ? businessDegreeFlag(q.degreeTitle, fieldOf(level)) : null;

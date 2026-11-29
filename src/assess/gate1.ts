@@ -26,7 +26,10 @@
  *     qualification (not lateral entry / earlier study) → Engineering Associate only.
  *
  * With several qualifications the highest-level engineering qualification is
- * used (durations are never added together). The duration is the one entered
+ * used (durations are never added together). Engineering relevance comes
+ * before level: with an engineering qualification on file, a business degree
+ * or a qualification that is not engineering is set aside (never used, its
+ * subjects are not scored), even at a higher AQF level. The duration is the one entered
  * by the assessor in Transcript data, else counted from the printed years /
  * semesters, else converted from the credit total (flagged, see
  * evidenceConfig.duration.credits). With none of these it goes to manual review.
@@ -319,6 +322,8 @@ type QualEval = {
   creditConversion: string | null;
   method: string;
   flags: string[];
+  /** Business-degree flag on this qualification's own title / field of study (degrees only). */
+  business: BusinessDegreeFlag | null;
 };
 
 type Outcome =
@@ -391,11 +396,14 @@ function evaluateQualification(
     { level: q.level, rawLevel: q.rawLevel, title: q.title, texts: q.texts },
     input.vocational ?? [],
   );
+  const business = businessFlagOf(q, award);
   // The Step 2 tick says "an engineering-titled degree": apply it to a degree
-  // when it is the only degree, or when the degree has no title on file.
+  // when it is the only non-business degree, or when the degree has no title
+  // on file. It never applies to a business degree.
   const tickApplies =
     input.engineeringTitledDegree === true &&
     isDegreeAward(award) &&
+    !business &&
     (degreeCount === 1 || !q.title?.trim());
   const engineering = decideEngineering({
     qualifications: [withFieldOfStudy(q)],
@@ -430,7 +438,12 @@ function evaluateQualification(
           ? `${yrs(defaultYears)} (default: no duration found on the transcript)`
           : count.method,
     flags: flagsFor(q, rows),
+    business,
   };
+}
+
+function businessFlagOf(q: QualificationInfo, award: Gate1AwardLevel): BusinessDegreeFlag | null {
+  return isDegreeAward(award) ? businessDegreeFlag(q.title, q.fieldOfStudy) : null;
 }
 
 /**
@@ -663,10 +676,25 @@ function buildTracks(
 export function evaluateGate1(input: Gate1Input): Gate1Decision {
   const quals = input.qualifications;
   const single = quals.length === 1;
-  const degreeCount = quals.filter((q) => isDegreeAward(awardLevelOf(q).award)).length;
+  const degreeCount = quals.filter((q) => {
+    const { award } = awardLevelOf(q);
+    return isDegreeAward(award) && !businessFlagOf(q, award);
+  }).length;
   const evals = quals.map((q) => evaluateQualification(q, input, single, degreeCount));
   const outcomes = new Map<QualEval, Outcome>();
   const notes: string[] = [];
+  // With an engineering qualification on file, a business degree or a
+  // qualification that is not engineering is never used, whatever its level.
+  const engineeringOnFile = evals.some((e) => !e.business && e.engineering.decision === "yes");
+  const setAside = (e: QualEval) =>
+    engineeringOnFile && (Boolean(e.business) || e.engineering.decision === "no");
+  for (const e of evals.filter(setAside)) {
+    notes.push(
+      e.business
+        ? `"${label(e)}" is a business degree (matched "${e.business.keyword}"): not used for assessment, the engineering qualification is assessed.`
+        : `"${label(e)}" is not an engineering qualification: not used for assessment, the engineering qualification is assessed.`,
+    );
+  }
 
   const finish = (
     result: Gate1Decision["result"],
@@ -703,7 +731,11 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
         creditConversion: e.creditConversion,
         flags: e.flags,
         used: e === usedEval,
-        outcome: outcomeText(e, outcomes.get(e)),
+        outcome: setAside(e)
+          ? `${e.business ? "business degree" : "not engineering"} – not used for assessment`
+          : outcomeText(e, outcomes.get(e)),
+        businessDegree: e.business,
+        notUsedForAssessment: setAside(e),
       })),
       creditConversionNote: usedEval?.creditConversion ?? null,
       engineering: usedEval ? usedEval.engineering : null,
@@ -744,7 +776,7 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
   // Not a clear "no": level and duration still decide, including when the
   // title and subjects are not clear enough to call it engineering.
   const proceeding = evals.filter(
-    (e) => e.engineering.decision !== "no" || isDegreeAward(e.award),
+    (e) => !setAside(e) && (e.engineering.decision !== "no" || isDegreeAward(e.award)),
   );
   // Postgraduate awards are never failed on length here (decision b handles them).
   if (
@@ -779,7 +811,9 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
 
   // ---- Rule 2 (case-level): unusual study patterns -------------------------
   const engMaster = evals.find((e) => (e.award === "master" || e.award === "doctorate") && e.engineering.decision === "yes");
-  const nonEngBachelor = evals.find((e) => (e.award === "bachelor" || e.award === "honours") && e.engineering.decision === "no");
+  const nonEngBachelor = evals.find(
+    (e) => (e.award === "bachelor" || e.award === "honours") && (e.engineering.decision === "no" || Boolean(e.business)),
+  );
   if (engMaster && nonEngBachelor) {
     return finish(
       "manual_review",
@@ -803,8 +837,11 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
     }
   }
 
-  // ---- Highest-level qualification that is not clearly non-engineering -----
-  const candidates = [...proceeding].sort((a, b) => (b.aqf ?? 0) - (a.aqf ?? 0));
+  // ---- Engineering relevance first, then the highest level ----------------
+  const notEngineering = (e: QualEval) => e.engineering.decision === "no" || Boolean(e.business);
+  const candidates = [...proceeding].sort(
+    (a, b) => Number(notEngineering(a)) - Number(notEngineering(b)) || (b.aqf ?? 0) - (a.aqf ?? 0),
+  );
   for (const e of candidates) {
     const o = outcomeFor(e, evals, Boolean(input.lateralEntryConfirmed));
     outcomes.set(e, o);
@@ -831,15 +868,11 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
 
 /** The business degree that sends the case to manual review (none when an engineering qualification is on file). */
 function businessDegreeOf(evals: readonly QualEval[]): { e: QualEval; flag: BusinessDegreeFlag } | null {
-  if (evals.some((e) => e.engineering.decision === "yes")) return null;
-  const degrees = evals
-    .filter((e) => isDegreeAward(e.award))
-    .sort((a, b) => (b.aqf ?? 0) - (a.aqf ?? 0));
-  for (const e of degrees) {
-    const flag = businessDegreeFlag(e.q.title, e.q.fieldOfStudy);
-    if (flag) return { e, flag };
-  }
-  return null;
+  if (evals.some((e) => !e.business && e.engineering.decision === "yes")) return null;
+  const top = evals
+    .filter((e) => e.business)
+    .sort((a, b) => (b.aqf ?? 0) - (a.aqf ?? 0))[0];
+  return top ? { e: top, flag: top.business! } : null;
 }
 
 function outcomeText(e: QualEval, o: Outcome | undefined): string {

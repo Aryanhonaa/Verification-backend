@@ -40,14 +40,23 @@ describe("case-level business flag (Clients list, Approval)", () => {
     assert.match(flag!.reason, /manual review, not automatic scoring/);
   });
 
-  it("no flag with an engineering qualification on file or the engineering-titled tick", () => {
+  it("no flag with an engineering qualification on file, or the tick on another (non-business) degree", () => {
     assert.equal(
       caseBusinessDegree({
         qualifications: [bba, { degreeLevel: "diploma", degreeTitle: "Diploma in Civil Engineering" }],
       }),
       null,
     );
-    assert.equal(caseBusinessDegree({ qualifications: [bba], engineeringTitledDegree: true }), null);
+    const mba = { degreeLevel: "master", degreeTitle: "Master of Business Administration" };
+    const btech = { degreeLevel: "bachelor", degreeTitle: "Bachelor of Technology" };
+    assert.equal(caseBusinessDegree({ qualifications: [mba, btech], engineeringTitledDegree: true }), null);
+  });
+
+  it("the tick never switches off the flag on the business degree itself", () => {
+    assert.equal(
+      caseBusinessDegree({ qualifications: [bba], engineeringTitledDegree: true })?.keyword,
+      "Business Administration",
+    );
   });
 
   it("a business diploma is not flagged", () => {

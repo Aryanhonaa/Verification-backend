@@ -191,6 +191,21 @@ describe("lateral entry: case view", () => {
     countedYearsOverride: durationYears,
   });
 
+  it("never asks for a business bachelor", () => {
+    assert.equal(
+      lateralEntryForCase({ infos: [bachelor(3, "Bachelor of Business Administration")], rows: engRows(), fieldSources: [] }),
+      null,
+    );
+    assert.equal(
+      lateralEntryForCase({
+        infos: [{ ...bachelor(3, "Bachelor of Science"), fieldOfStudy: "Accounting" }],
+        rows: engRows(),
+        fieldSources: [],
+      }),
+      null,
+    );
+  });
+
   it("asks only for a bachelor under four years", () => {
     const short = lateralEntryForCase({ infos: [bachelor(3)], rows: engRows(), fieldSources: [] });
     assert.equal(short?.step, "ask");

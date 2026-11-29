@@ -332,9 +332,10 @@ export async function assessCase(
     // ET plus degree-title field filter / −15 pp penalty / academic alignment (20 Nov 2026).
     etDegreeField: 2,
     workflowRouting: 1,
-    // businessGate: business-degree manual review (29 Nov 2026); only cases
-    // with a business title re-score once.
-    ...(qualificationInfos.some((q) => businessKeyword(q.title, q.fieldOfStudy)) ? { businessGate: 1 } : {}),
+    // businessGate: business-degree manual review (29 Nov 2026), then business
+    // degrees set aside next to an engineering degree; only cases with a
+    // business title re-score once.
+    ...(qualificationInfos.some((q) => businessKeyword(q.title, q.fieldOfStudy)) ? { businessGate: 2 } : {}),
   });
 
   const previous = (caseRow.assessment?.resultJson ?? null) as
@@ -499,11 +500,12 @@ export async function assessCase(
   const best = shortlist[0];
   // Unit-code occupations match on codes only: no LLM refine.
   if (best && !best.vocational && useLlm && assessConfig.llmUnclearMatches) {
-    const refined = await scoreOccupationWithLlm(extracted, best.rubric, {
+    const scope = scoringScope(gate, extracted, qualificationInfos);
+    const refined = await scoreOccupationWithLlm(scope.rows, best.rubric, {
       workExperienceBoost: false,
       deadlineMs,
       pool: best.poolRows,
-      qualifications: qualificationInfos,
+      qualifications: scope.qualifications,
       excludeDiplomaRows: best.excludeDiplomaRows,
       priorStudyRows: best.priorStudyRows,
     });
@@ -1117,9 +1119,14 @@ export function scoreRoutedOccupations(
     lateralEntryDecided,
     lateralEntryConfirmed,
   });
-  const routing = routeQualifications(qualifications, vocational);
+  const scope = scoringScope(gate, extracted, qualifications);
+  extracted = scope.rows;
+  if (ctx.qualifications) {
+    ctx = { ...ctx, qualifications: scoringScope(gate, [], ctx.qualifications).qualifications };
+  }
+  const routing = routeQualifications(scope.qualifications, vocational);
   const out: ScoredOccupation[] = [];
-  const quals = qualifications;
+  const quals = scope.qualifications;
   const degreeField = selectDegreeField(quals);
   const diplomaField = selectDiplomaField(quals);
   const etOffered = etOfferedForQualifications(quals);
@@ -1150,7 +1157,7 @@ export function scoreRoutedOccupations(
       out.push({
         ...scoreOccupation(extracted, rubric, {
           workExperienceBoost: ctx.workExperienceBoost,
-          qualifications,
+          qualifications: quals,
           // Earlier-study subjects count on the degree path only.
           priorStudyRows: track !== "engineering_associate" ? priorStudyRows : undefined,
         }),
@@ -1183,7 +1190,7 @@ export function scoreRoutedOccupations(
     out.push({
       ...scoreOccupation(extracted, rubric, {
         workExperienceBoost: ctx.workExperienceBoost,
-        qualifications,
+        qualifications: quals,
         excludeDiplomaRows,
         priorStudyRows: track !== "engineering_associate" ? priorStudyRows : undefined,
       }),
@@ -1225,6 +1232,26 @@ export function scoreRoutedOccupations(
     : out.map((s) => withDegreeFieldPenalty(s, degreeField));
   penalized.sort(compareScoredOccupations);
   return { scored: penalized, gate, degreeField };
+}
+
+/**
+ * Rows and qualifications scoring may use: a qualification Gate 1 set aside
+ * (business degree or not engineering, with an engineering qualification on
+ * file) and its subjects are left out.
+ */
+export function scoringScope<Q extends Pick<QualificationInfo, "level">>(
+  gate: Pick<Gate1Decision, "qualifications">,
+  rows: ExtractedSubjectRow[],
+  qualifications: readonly Q[],
+): { rows: ExtractedSubjectRow[]; qualifications: Q[] } {
+  const levels = new Set<string>(
+    gate.qualifications.filter((q) => q.notUsedForAssessment && q.level !== "unknown").map((q) => q.level),
+  );
+  if (!levels.size) return { rows, qualifications: [...qualifications] };
+  return {
+    rows: rows.filter((r) => !levels.has(r.qualification)),
+    qualifications: qualifications.filter((q) => !levels.has(q.level)),
+  };
 }
 
 function withDegreeFieldPenalty(
@@ -1336,10 +1363,11 @@ export function checkOccupation(
   const track = s.track ?? null;
   const trackOpen = track !== null && openTracks(routed.gate).some((t) => t.track === track);
   if (!s.vocational && trackOpen && track !== "engineering_associate") {
+    const scope = scoringScope(routed.gate, rows, ctx.qualifications ?? []);
     s = {
-      ...scoreOccupation(rows, s.rubric, {
+      ...scoreOccupation(scope.rows, s.rubric, {
         workExperienceBoost: false,
-        qualifications: ctx.qualifications,
+        qualifications: scope.qualifications,
         excludeDiplomaRows: true,
         priorStudyRows: ctx.priorStudyRows,
       }),

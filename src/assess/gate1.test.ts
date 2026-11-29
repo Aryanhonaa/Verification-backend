@@ -11,6 +11,7 @@ import {
   openTracks,
   trackForAnzsco,
 } from "./gate1.js";
+import { BTECH_ECE_MBA_ROWS } from "./fixtures/btechEceMba.js";
 import { listVocationalOccupations } from "./loadRubric.js";
 import type { QualificationInfo } from "./qualificationCheck.js";
 import type { ExtractedSubjectRow, Gate1Decision, Gate1TrackId, QualificationType } from "./schemas.js";
@@ -202,7 +203,7 @@ describe("Rule 2: business degree", () => {
     assert.equal(g.businessDegree?.field, "Finance");
   });
 
-  it("an engineering qualification on file, or the engineering-titled tick, means no flag", () => {
+  it("next to an engineering qualification the business degree is set aside, not manual review", () => {
     const withEng = gate(
       [
         { level: "bachelor", title: "Bachelor of Engineering (Electrical)", countedYearsOverride: 3 },
@@ -212,8 +213,44 @@ describe("Rule 2: business degree", () => {
     );
     assert.equal(withEng.businessDegree, null);
     assert.equal(withEng.result, "open");
+    assert.equal(withEng.qualificationUsed, "Bachelor of Engineering (Electrical)");
+    const mba = withEng.qualifications.find((q) => q.level === "master")!;
+    assert.equal(mba.used, false);
+    assert.equal(mba.notUsedForAssessment, true);
+    assert.equal(mba.businessDegree?.keyword, "Business Administration");
+    assert.equal(mba.outcome, "business degree – not used for assessment");
+  });
+
+  it("the engineering-titled tick never switches off the flag on a business degree", () => {
     const ticked = gate([bba], BUSINESS.map((n) => sub(n)), true);
-    assert.equal(ticked.businessDegree, null);
+    assert.equal(ticked.result, "manual_review");
+    assert.equal(ticked.businessDegree?.keyword, "Business Administration");
+  });
+
+  it("B.Tech ECE + MBA: the B.Tech is scored (233411), the MBA and its subjects are not used", () => {
+    const quals: QualificationInfo[] = [
+      { level: "master", title: "Master of Business Administration (MBA)", fieldOfStudy: "Finance", countedYearsOverride: 2 },
+      { level: "bachelor", title: "B. Tech. ELECTRONICS & COMMUNICATION ENGINEERING", countedYearsOverride: 4 },
+    ];
+    const res = assessExtractedSubjects(BTECH_ECE_MBA_ROWS, { qualifications: quals, engineeringTitledDegree: true });
+    const g = res.gate1!;
+    assert.equal(g.result, "open");
+    assert.equal(g.rule, 3);
+    assert.equal(g.qualificationUsed, "B. Tech. ELECTRONICS & COMMUNICATION ENGINEERING");
+    assert.equal(g.engineering?.decision, "yes");
+    assert.equal(g.businessDegree, null);
+    const mba = g.qualifications.find((q) => q.level === "master")!;
+    assert.deepEqual(
+      { used: mba.used, notUsed: mba.notUsedForAssessment, keyword: mba.businessDegree?.keyword },
+      { used: false, notUsed: true, keyword: "Business Administration" },
+    );
+    const electronics = res.candidates?.find((c) => c.anzscoCode === "233411");
+    assert.ok(electronics, "233411 card");
+    assert.equal(electronics.confidenceScore, 94.8);
+    for (const c of res.candidates ?? []) {
+      const levels = [...c.matches, ...c.unmatched].map((m) => m.qualification);
+      assert.ok(!levels.includes("master"), `${c.anzscoCode} scored no MBA subjects`);
+    }
   });
 
   it("a business diploma stays not eligible (degrees only)", () => {
@@ -223,6 +260,55 @@ describe("Rule 2: business degree", () => {
     );
     assert.equal(g.result, "not_eligible");
     assert.equal(g.businessDegree, null);
+  });
+});
+
+describe("engineering relevance before level", () => {
+  const btech: QualificationInfo = { level: "bachelor", title: "Bachelor of Technology (Mechanical Engineering)", countedYearsOverride: 4 };
+
+  it("B.Tech + 2-year M.Tech: the bachelor decides, the M.Tech stays in scoring", () => {
+    const g = gate(
+      [btech, { level: "master", title: "Master of Technology (Thermal Engineering)", countedYearsOverride: 2 }],
+      [...engRows(), ...engRows("master")],
+    );
+    assert.equal(g.rule, 3);
+    assert.equal(g.qualificationUsed, "Bachelor of Technology (Mechanical Engineering)");
+    assert.ok(g.qualifications.every((q) => !q.notUsedForAssessment));
+  });
+
+  it("B.Tech + M.Tech of 4 years or more: the M.Tech is used (existing rule)", () => {
+    const g = gate(
+      [btech, { level: "master", title: "Master of Technology (Thermal Engineering)", countedYearsOverride: 4 }],
+      [...engRows(), ...engRows("master")],
+    );
+    assert.equal(g.rule, 3);
+    assert.equal(g.qualificationUsed, "Master of Technology (Thermal Engineering)");
+  });
+
+  it("a higher qualification that is not engineering is never used next to an engineering one", () => {
+    const g = gate(
+      [btech, { level: "master", title: "Master of Arts (History)", countedYearsOverride: 2 }],
+      [
+        ...engRows(),
+        ...[
+          "Ancient History",
+          "Historiography",
+          "Medieval Europe",
+          "Modern History",
+          "Art History",
+          "Philosophy of History",
+          "Colonial Studies",
+          "World Religions",
+          "Archival Methods",
+          "Dissertation",
+        ].map((n) => sub(n, "master")),
+      ],
+    );
+    assert.equal(g.result, "open");
+    assert.equal(g.qualificationUsed, "Bachelor of Technology (Mechanical Engineering)");
+    const ma = g.qualifications.find((q) => q.level === "master")!;
+    assert.equal(ma.notUsedForAssessment, true);
+    assert.equal(ma.outcome, "not engineering – not used for assessment");
   });
 });
 

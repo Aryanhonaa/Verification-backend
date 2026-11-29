@@ -38,6 +38,7 @@ import {
   subjectsFromMarksTables,
 } from "./resultCard.js";
 import { awardLevelOf, rowsFor } from "./gate1.js";
+import { businessKeyword } from "./businessDegree.js";
 import { titleNamesEngineering } from "./route.js";
 import {
   lateralEntryView,
@@ -258,7 +259,8 @@ export function lateralEntryForCase(input: {
   }>;
 }): LateralEntryView | null {
   const q = input.infos.find((i) => (i.rawLevel ?? i.level) === "bachelor");
-  if (!q) return null;
+  // A business degree is never assessed through lateral entry.
+  if (!q || businessKeyword(q.title, q.fieldOfStudy)) return null;
   const summaries = buildQualificationSummaries([q, ...input.infos.filter((i) => i !== q)], input.rows, input.fieldSources);
   return lateralEntryView({
     summaries: summaries.slice(0, 1),
