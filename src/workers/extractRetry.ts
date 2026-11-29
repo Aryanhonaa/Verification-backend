@@ -1,4 +1,4 @@
-export type ExtractAttempt = { ok: boolean; error?: string };
+export type ExtractAttempt = { ok: boolean; error?: string; raw_text?: string };
 
 /**
  * A dropped connection or a busy extractor (large scanned PDFs on CPU OCR):
@@ -8,25 +8,37 @@ export type ExtractAttempt = { ok: boolean; error?: string };
 export function isTransientExtractError(message: string | null | undefined): boolean {
   if (!message) return false;
   if (/extraction timed out/i.test(message)) return false;
-  return /fetch failed|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|UND_ERR|socket|other side closed|terminated|Extractor HTTP 5\d\d/i.test(
+  return /fetch failed|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|UND_ERR|socket|other side closed|terminated|Extractor HTTP 5\d\d|OCR failed/i.test(
     message,
   );
 }
 
-/** Run the extractor; after a transient failure wait, then try once more. */
+/**
+ * Worth one more read: a transient error, or OCR that returned no text for a
+ * scanned file (PDF / image). A DOCX with no text is really empty.
+ */
+export function shouldRetryExtract(result: ExtractAttempt, scanned: boolean): boolean {
+  if (result.ok && (result.raw_text ?? "").trim()) return false;
+  if (isTransientExtractError(result.error)) return true;
+  return scanned && !(result.raw_text ?? "").trim() && !/extraction timed out/i.test(result.error ?? "");
+}
+
+/** Run the extractor; after a retryable failure wait, then try once more. */
 export async function extractWithRetry<T extends ExtractAttempt>(
   call: () => Promise<T>,
   opts: {
     retries?: number;
     delayMs?: number;
-    onRetry?: (error: string, attempt: number) => Promise<void> | void;
+    /** PDF / PNG / JPG: an empty OCR result is retried too. */
+    scanned?: boolean;
+    onRetry?: (reason: string, attempt: number) => Promise<void> | void;
   } = {},
 ): Promise<T> {
   const retries = opts.retries ?? 1;
   let result = await call();
   for (let attempt = 1; attempt <= retries; attempt++) {
-    if (result.ok || !isTransientExtractError(result.error)) return result;
-    await opts.onRetry?.(result.error ?? "", attempt);
+    if (!shouldRetryExtract(result, opts.scanned ?? false)) return result;
+    await opts.onRetry?.(result.error || "OCR returned no text", attempt);
     if (opts.delayMs) await new Promise((resolve) => setTimeout(resolve, opts.delayMs));
     result = await call();
   }

@@ -183,11 +183,11 @@ export function mergeExperienceParts(
       applicantName = parsed.data.applicantName.trim();
     }
     for (const row of parsed.data.rows) {
-      const key = [
-        (row.employer ?? "").toLowerCase().replace(/\s+/g, " ").trim(),
-        (row.title ?? "").toLowerCase().replace(/\s+/g, " ").trim(),
-      ].join("|");
-      if (!key.replace("|", "").trim()) continue;
+      const norm = (value: string | null | undefined) =>
+        (value ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+      if (!norm(row.employer) && !norm(row.title)) continue;
+      // Same employer and title on another project (other dates) is another role.
+      const key = [norm(row.employer), norm(row.title), norm(row.start), norm(row.end)].join("|");
       if (seen.has(key)) continue;
       seen.add(key);
       rows.push(row);
@@ -254,6 +254,11 @@ export async function generateJsonGroqSplit(opts: {
   responseSchema: z.ZodType;
   mergeParts: (parts: Array<Record<string, unknown>>) => Record<string, unknown>;
   maxTokens?: number;
+  /**
+   * false: read the whole text in one request (next key only if it fails), so
+   * no part can be dropped and no entry is cut between parts.
+   */
+  splitAcrossKeys?: boolean;
 }): Promise<GroqFormParseResult> {
   if (!groqIsConfigured()) {
     throw new Error("Groq is not configured (set GROQ_API_KEY / GROQ_API_KEY_1..N)");
@@ -261,6 +266,24 @@ export async function generateJsonGroqSplit(opts: {
   const keys = loadGroqKeys();
   if (!keys.length) {
     throw new Error("No Groq API keys available");
+  }
+
+  if (opts.splitAcrossKeys === false) {
+    const body = opts.bodyText.trim();
+    if (!body) throw new Error("No text to parse");
+    for (const key of keys) {
+      const part = await runChunk(body, 0, 1, opts.header, opts.systemPrompt, key, opts.responseSchema, opts.maxTokens ?? 3072);
+      if (!part) continue;
+      const data = opts.mergeParts([part]);
+      const checked = opts.responseSchema.safeParse(data);
+      return {
+        data: (checked.success ? checked.data : data) as Record<string, unknown>,
+        keyUsed: key.name,
+        modelUsed: process.env.GROQ_MODEL?.trim() || "openai/gpt-oss-120b",
+        parts: 1,
+      };
+    }
+    throw new Error("All Groq form-parse parts failed");
   }
 
   const chunks = splitForParallelKeys(opts.bodyText, keys.length);

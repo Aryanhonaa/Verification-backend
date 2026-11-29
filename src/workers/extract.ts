@@ -46,6 +46,7 @@ export async function processExtractJob(documentId: string): Promise<void> {
       {
         retries: 1,
         delayMs: 5000,
+        scanned: doc.format !== "DOCX",
         onRetry: async (error) => {
           console.warn(`[extract] doc=${documentId} ${error} — retrying once`);
           // Fresh updatedAt so the stuck-extract cleanup leaves the retry alone.

@@ -324,6 +324,7 @@ Common CV layouts (extract all that match):
   → employer "UCC Pvt. Ltd", title "Site Supervisor", start null, end null
 
 Rules:
+- List every role in the Experience section, in CV order: one row per role / dates line. The same employer and title on another project or with other dates is its own row — never merge or skip it.
 - Copy values from the text. Never invent employers or titles.
 - Dates as month and year when possible (e.g. "Jan 2020"). Use "Present" for ongoing roles.
 - Experience entries may state only a duration instead of dates, e.g. "X years experience as [title] at/in [company]."

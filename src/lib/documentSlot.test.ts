@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { documentInSlot, readySibling } from "./documentSlot.js";
+import { documentInSlot, needsReextract, readySibling, reextractJobId } from "./documentSlot.js";
 
 const certificate = {
   type: "CERTIFICATE",
@@ -18,5 +18,16 @@ describe("upload dedupe by slot", () => {
     const ready = readySibling([certificate], transcriptSlot);
     assert.equal(ready?.status, "DONE");
     assert.equal(ready?.text, certificate.text);
+  });
+
+  it("reads a failed file again when it is uploaded to the same slot", () => {
+    assert.equal(needsReextract({ status: "FAILED", text: null }), true);
+    assert.equal(needsReextract({ status: "DONE", text: "  " }), true);
+    assert.equal(needsReextract(certificate), false);
+    assert.equal(needsReextract({ status: "EXTRACTING", text: null }), false);
+    const first = reextractJobId("doc1", 1000);
+    assert.notEqual(first, "doc1");
+    assert.notEqual(first, reextractJobId("doc1", 2000));
+    assert.equal(first.includes(":"), false);
   });
 });

@@ -10,10 +10,12 @@ import {
   mergeExperienceParts,
 } from "../parse/groqFormParse.js";
 import {
+  guessEngineeringRelated,
   heuristicsCvEducationEntries,
   heuristicsEducationMulti,
   heuristicsExperienceFromText,
 } from "../parse/heuristics.js";
+import { rolesFromDurationLayout, withLlmDomainMatch } from "../parse/cvRoleLayout.js";
 import { mergeEducation } from "../parse/mergeEducation.js";
 import {
   alignResultCardSources,
@@ -419,7 +421,8 @@ export async function parseExperience(caseId: string) {
       systemPrompt: experienceSystemPrompt(),
       responseSchema: experienceExtractSchema,
       mergeParts: mergeExperienceParts,
-      maxTokens: 2048,
+      maxTokens: 6144,
+      splitAcrossKeys: false,
     });
     data = out.data;
     geminiMeta = { keyUsed: out.keyUsed, modelUsed: out.modelUsed };
@@ -455,8 +458,23 @@ export async function parseExperience(caseId: string) {
     fallback = true;
   }
 
+  const llmRows = parsed.success ? parsed.data.rows : [];
+  const layoutRows = rolesFromDurationLayout(cvText);
+  if (layoutRows.length >= 2 && layoutRows.length !== llmRows.length) {
+    console.log(
+      `[parse/experience] case=${caseId} roles from the CV's Duration/Position lines: ${layoutRows.length} (AI read ${llmRows.length})`,
+    );
+  }
+  const roleRows =
+    layoutRows.length >= 2
+      ? withLlmDomainMatch(layoutRows, llmRows).map((row) => ({
+          ...row,
+          domainMatch: row.domainMatch ?? guessEngineeringRelated(row.title, row.employer),
+        }))
+      : llmRows;
+
   // Keep any row with employer and/or title — dates are optional.
-  const rows = (parsed.success ? parsed.data.rows : [])
+  const rows = roleRows
     .map((r) => ({
       ...r,
       employer: sanitizeExtractedLabel(r.employer),

@@ -127,9 +127,14 @@ export function classifyExtractError(err: unknown): ChunkFailureReason {
   return "error";
 }
 
-type ChunkCall = (chunk: string, apiKey: GroqKey, requestTimeoutMs: number) => Promise<unknown>;
+type ChunkCall = (
+  chunk: string,
+  apiKey: GroqKey,
+  requestTimeoutMs: number,
+  deadlineMs?: number,
+) => Promise<unknown>;
 
-const defaultChunkCall: ChunkCall = async (chunk, apiKey, requestTimeoutMs) => {
+const defaultChunkCall: ChunkCall = async (chunk, apiKey, requestTimeoutMs, deadlineMs) => {
   const { data, modelUsed, keyUsed } = await generateJsonGroq(
     subjectExtractUserPrompt(chunk),
     subjectExtractSystemPrompt(),
@@ -137,6 +142,7 @@ const defaultChunkCall: ChunkCall = async (chunk, apiKey, requestTimeoutMs) => {
       apiKey,
       maxTokens: 8192,
       requestTimeoutMs,
+      deadlineMs: deadlineMs != null ? deadlineMs - 1_500 : undefined,
       responseSchema: subjectExtractLlmSchema,
     },
   );
@@ -197,7 +203,7 @@ export async function extractChunkWithRetry(
       Math.max(8_000, pipelineDeadlineMs - Date.now() - 1_000),
     );
     try {
-      const data = await call(chunk, step.key, requestMs);
+      const data = await call(chunk, step.key, requestMs, pipelineDeadlineMs);
       const parsed = subjectExtractLlmSchema.parse(data);
       const rows = parsed.subjects.map((s) =>
         subjectNameToExtractedRow(s.name, s.code ?? null, {

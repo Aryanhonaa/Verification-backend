@@ -6,7 +6,12 @@ import { detectFormatFromBytes } from "../lib/formats.js";
 import { prisma } from "../lib/prisma.js";
 import { getExtractQueue } from "../lib/queues.js";
 import { checkRateLimit } from "../lib/rateLimit.js";
-import { documentInSlot, readySibling } from "../lib/documentSlot.js";
+import {
+  documentInSlot,
+  needsReextract,
+  readySibling,
+  reextractJobId,
+} from "../lib/documentSlot.js";
 import { isUniqueViolation } from "../lib/publicError.js";
 import { markReadsStale } from "../workers/extract.js";
 import { PRIOR_STUDY_ROLE } from "../assess/lateralEntry.js";
@@ -175,6 +180,20 @@ export const documentRoutes: FastifyPluginAsync = async (app) => {
     const slot = { type, degreeLevel, sha256: hash };
     if (type !== "CV") {
       const sameSlot = documentInSlot(sameHash, slot);
+      if (sameSlot && needsReextract(sameSlot)) {
+        const requeued = await prisma.document.update({
+          where: { id: sameSlot.id },
+          data: { status: "QUEUED", error: null, text: null, extractionMethod: null, ocrConfidence: null },
+        });
+        await storeBlob(sameSlot.id, bytes);
+        await getExtractQueue().add(
+          "extract",
+          { documentId: sameSlot.id },
+          { jobId: reextractJobId(sameSlot.id) },
+        );
+        if (priorStudy) watchPriorStudyDocument(caseId, sameSlot.id);
+        return reply.code(200).send({ documentId: requeued.id, document: requeued, duplicate: true });
+      }
       if (sameSlot) {
         return reply.code(200).send({ documentId: sameSlot.id, document: sameSlot, duplicate: true });
       }

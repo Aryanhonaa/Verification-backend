@@ -25,6 +25,16 @@ export function documentInSlot<T extends SlotIdentity>(
   return docs.find((doc) => sameIdentity(doc, slot)) ?? null;
 }
 
+/** A stored file whose read failed: uploading it again reads it again. */
+export function needsReextract(doc: Pick<SlotDocument, "status" | "text">): boolean {
+  return doc.status === "FAILED" || (doc.status === "DONE" && !doc.text?.trim());
+}
+
+/** BullMQ keeps finished jobs by id, so a second read needs its own job id. */
+export function reextractJobId(documentId: string, now = Date.now()): string {
+  return `${documentId}-reread-${now}`;
+}
+
 /**
  * The same bytes already read in another slot. The new slot can show Ready
  * by keeping that text, without extracting the file again.

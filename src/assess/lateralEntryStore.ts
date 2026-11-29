@@ -145,6 +145,8 @@ function withCaseLock<T>(caseId: string, fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
+const PARTIAL_REREAD_WAIT_MS = 3_000;
+
 export class PriorStudyNotReadyError extends Error {
   constructor(message: string) {
     super(message);
@@ -179,10 +181,18 @@ async function readMissingPriorSubjects(caseId: string): Promise<number> {
     throw new PriorStudyNotReadyError("The transcript could not be read. Remove it and upload a clearer copy.");
   }
   const read = docs.filter((d) => plan.toRead.includes(d.id));
-  const result = await extractSubjectsDetailed(
-    read.map((d) => ({ documentId: d.id, text: d.text ?? "", degreeLevelHint: "diploma" as const })),
-    { deadlineMs: Date.now() + assessConfig.timeoutMs },
-  );
+  const sources = read.map((d) => ({ documentId: d.id, text: d.text ?? "", degreeLevelHint: "diploma" as const }));
+  const deadlineMs = Date.now() + assessConfig.timeoutMs;
+  let result = await extractSubjectsDetailed(sources, { deadlineMs });
+  if (result.partial && Date.now() + PARTIAL_REREAD_WAIT_MS < deadlineMs - 30_000) {
+    console.warn(
+      `[lateral] case=${caseId} partial earlier-study read (${result.failedChunks
+        .map((c) => c.reason)
+        .join(",")}) — reading once more`,
+    );
+    await new Promise((resolve) => setTimeout(resolve, PARTIAL_REREAD_WAIT_MS));
+    result = await extractSubjectsDetailed(sources, { deadlineMs });
+  }
   // A partial read is not saved: the earlier-study subjects would be incomplete.
   if (result.partial) {
     throw new PriorStudyNotReadyError("Some pages couldn't be read. Try again.");

@@ -14,11 +14,29 @@ const GROQ_URL = "https://api.groq.com/openai/v1/chat/completions";
 export type GroqKey = { name: string; value: string };
 
 export class GroqUnavailableError extends Error {
-  constructor(message: string) {
+  /** 429 / 5xx / dropped connection: the same request can succeed a moment later. */
+  readonly retryable: boolean;
+  readonly retryAfterMs: number | null;
+  constructor(message: string, opts: { retryable?: boolean; retryAfterMs?: number | null } = {}) {
     super(message);
     this.name = "GroqUnavailableError";
+    this.retryable = opts.retryable ?? false;
+    this.retryAfterMs = opts.retryAfterMs ?? null;
   }
 }
+
+/** Waits before the 2nd and 3rd attempt on a 429 / 5xx. */
+export const GROQ_RETRY_DELAYS_MS = [2_000, 5_000];
+const MAX_RETRY_AFTER_MS = 10_000;
+
+function retryAfterMs(header: string | null): number | null {
+  if (!header) return null;
+  const seconds = Number(header);
+  if (!Number.isFinite(seconds) || seconds < 0) return null;
+  return Math.min(MAX_RETRY_AFTER_MS, Math.ceil(seconds * 1000));
+}
+
+const NETWORK_ERROR = /fetch failed|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|UND_ERR|socket|other side closed/i;
 
 function stripJsonFence(text: string): string {
   const trimmed = text.trim();
@@ -69,6 +87,12 @@ export type GenerateJsonGroqOpts = {
   requestTimeoutMs?: number;
   responseSchema?: z.ZodType;
   model?: string;
+  /** Waits before each retry of a 429 / 5xx; [] turns retries off. */
+  retryDelaysMs?: number[];
+  /** No retry starts after this time (epoch ms). */
+  deadlineMs?: number;
+  fetchImpl?: typeof fetch;
+  sleep?: (ms: number) => Promise<void>;
 };
 
 type GroqChatResponse = {
@@ -84,11 +108,37 @@ type GroqChatResponse = {
   error?: { message?: string; type?: string; code?: string };
 };
 
+type GroqResult = { data: Record<string, unknown>; keyUsed: string; modelUsed: string };
+
+/** One Groq request; a 429 / 5xx / dropped connection is retried with backoff. */
 export async function generateJsonGroq(
   prompt: string,
   systemPrompt: string,
   opts: GenerateJsonGroqOpts,
-): Promise<{ data: Record<string, unknown>; keyUsed: string; modelUsed: string }> {
+): Promise<GroqResult> {
+  const delays = opts.retryDelaysMs ?? GROQ_RETRY_DELAYS_MS;
+  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await requestOnce(prompt, systemPrompt, opts);
+    } catch (err) {
+      const delay = delays[attempt];
+      if (!(err instanceof GroqUnavailableError) || !err.retryable || delay == null) throw err;
+      const wait = Math.max(delay, err.retryAfterMs ?? 0);
+      if (opts.deadlineMs != null && Date.now() + wait >= opts.deadlineMs) throw err;
+      console.warn(
+        `[groq] ${err.message.slice(0, 160)} — retry ${attempt + 1}/${delays.length} in ${wait}ms`,
+      );
+      await sleep(wait);
+    }
+  }
+}
+
+async function requestOnce(
+  prompt: string,
+  systemPrompt: string,
+  opts: GenerateJsonGroqOpts,
+): Promise<GroqResult> {
   const key = opts.apiKey;
   if (!key?.value) {
     throw new GroqUnavailableError("Groq API key missing");
@@ -109,7 +159,7 @@ export async function generateJsonGroq(
   );
 
   try {
-    const res = await fetch(GROQ_URL, {
+    const res = await (opts.fetchImpl ?? fetch)(GROQ_URL, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${key.value}`,
@@ -139,13 +189,19 @@ export async function generateJsonGroq(
       } catch {
         /* keep raw */
       }
+      const retry = {
+        retryable: res.status === 429 || res.status >= 500,
+        retryAfterMs: retryAfterMs(res.headers.get("retry-after")),
+      };
       if (res.status === 429) {
         throw new GroqUnavailableError(
           `Groq rate limited on ${key.name}: ${detail}`,
+          retry,
         );
       }
       throw new GroqUnavailableError(
         `Groq HTTP ${res.status} on ${key.name}: ${detail}`,
+        retry,
       );
     }
 
@@ -200,9 +256,14 @@ export async function generateJsonGroq(
         `Groq request timed out after ${requestTimeoutMs}ms on ${key.name}`,
       );
     }
-    throw new GroqUnavailableError(
-      err instanceof Error ? err.message : String(err),
-    );
+    const cause =
+      err instanceof Error && err.cause && typeof err.cause === "object"
+        ? (err.cause as { code?: string }).code
+        : undefined;
+    const message = err instanceof Error ? err.message : String(err);
+    throw new GroqUnavailableError(cause ? `${message} (${cause})` : message, {
+      retryable: NETWORK_ERROR.test(`${message} ${cause ?? ""}`),
+    });
   } finally {
     clearTimeout(timer);
   }
