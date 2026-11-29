@@ -28,12 +28,12 @@ export const config = {
   extractTimeoutMs: intEnv("EXTRACT_TIMEOUT_MS", 900_000),
   parseTimeoutMs: intEnv("PARSE_TIMEOUT_MS", 10_000),
   extractAttempts: intEnv("EXTRACT_ATTEMPTS", 3),
-  stuckExtractMinutes: intEnv("STUCK_EXTRACT_MINUTES", 20),
+  stuckExtractMinutes: intEnv("STUCK_EXTRACT_MINUTES", 10),
   uploadsPerMinute: intEnv("UPLOADS_PER_MINUTE", 20),
   readsPerMinute: intEnv("READS_PER_MINUTE", 30),
   maxInFlightJobsPerCase: intEnv("MAX_IN_FLIGHT_JOBS_PER_CASE", 4),
   parseRpm: intEnv("PARSE_RPM", 60),
-  extractConcurrency: intEnv("EXTRACT_CONCURRENCY", 2),
+  extractConcurrency: intEnv("EXTRACT_CONCURRENCY", 4),
   geminiModels: (
     process.env.GEMINI_MODEL_FALLBACKS ??
     process.env.GEMINI_MODEL ??

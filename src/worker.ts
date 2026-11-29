@@ -7,7 +7,11 @@ import {
 } from "./lib/queues.js";
 import { prisma } from "./lib/prisma.js";
 import { closeRedis } from "./lib/redis.js";
-import { clearOrphanExtractJobs, failStuckExtractions } from "./workers/cleanup.js";
+import {
+  clearOrphanExtractJobs,
+  failStuckExtractions,
+  requeueAbandonedExtractions,
+} from "./workers/cleanup.js";
 import { processExtractJob } from "./workers/extract.js";
 
 async function main() {
@@ -24,6 +28,10 @@ async function main() {
         `active=${cleared.counts.active ?? 0} delayed=${cleared.counts.delayed ?? 0} ` +
         `failed=${cleared.counts.failed ?? 0} orphansRemoved=${cleared.removed}`,
     );
+    const requeued = await requeueAbandonedExtractions();
+    if (requeued > 0) {
+      console.log(`[extract] requeued ${requeued} documents left without a waiting job`);
+    }
     const stuck = await failStuckExtractions();
     if (stuck > 0) console.log(`[cleanup] marked ${stuck} stuck extractions failed on boot`);
   } catch (err) {
@@ -41,10 +49,10 @@ async function main() {
     {
       connection,
       concurrency: config.extractConcurrency,
-      // OCR of a multi-page scan can run for many minutes; the default 30s lock
-      // would mark the job stalled and leave the document stuck on Processing.
-      lockDuration: Math.max(config.extractTimeoutMs, 60_000),
-      stalledInterval: 60_000,
+      // Renewed while the job runs. A dead worker's job returns after 2 minutes
+      // instead of sitting active for the whole OCR timeout.
+      lockDuration: 120_000,
+      stalledInterval: 30_000,
       maxStalledCount: 2,
     },
   );

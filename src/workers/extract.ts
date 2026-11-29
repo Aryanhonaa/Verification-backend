@@ -1,3 +1,5 @@
+import { File } from "node:buffer";
+import { Agent, FormData, fetch as undiciFetch } from "undici";
 import { config } from "../config.js";
 import { deleteBlob, loadBlob } from "../lib/blob.js";
 import { formatToExt, formatToMime } from "../lib/formats.js";
@@ -27,6 +29,7 @@ export async function processExtractJob(documentId: string): Promise<void> {
   });
 
   let bytes: Buffer | null = null;
+  let done = false;
   try {
     bytes = await loadBlob(documentId);
     if (!bytes) {
@@ -94,6 +97,7 @@ export async function processExtractJob(documentId: string): Promise<void> {
         error: null,
       },
     });
+    done = true;
 
     // An earlier study's transcript (lateral entry) does not change the reads.
     if (!(await isPriorStudyDoc(doc.caseId, documentId))) {
@@ -112,31 +116,42 @@ export async function processExtractJob(documentId: string): Promise<void> {
     });
     throw err;
   } finally {
-    await deleteBlob(documentId).catch(() => undefined);
+    // Keep the bytes when the read failed so Retry can queue it again.
+    if (done) await deleteBlob(documentId).catch(() => undefined);
   }
 }
+
+/** Wait for the extractor's own response. The default 5-minute header timeout was aborting OCR and the retry then filled the only worker slots. */
+function extractorDispatcher(): Agent {
+  const ms = config.extractTimeoutMs;
+  return new Agent({ headersTimeout: ms, bodyTimeout: ms, connectTimeout: 30_000 });
+}
+
+let dispatcher: Agent | null = null;
 
 async function callExtractor(
   bytes: Buffer,
   format: DocumentFormat,
   originalName: string,
 ): Promise<ExtractorResult> {
-  const form = new FormData();
-  const blob = new Blob([new Uint8Array(bytes)], {
-    type: formatToMime(format),
-  });
   const filename = originalName.includes(".")
     ? originalName
     : `${originalName}${formatToExt(format)}`;
-  form.append("file", blob, filename);
+  const form = new FormData();
+  form.append(
+    "file",
+    new File([new Uint8Array(bytes)], filename, { type: formatToMime(format) }),
+  );
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), config.extractTimeoutMs);
   try {
-    const res = await fetch(`${config.extractorUrl}/extract-text`, {
+    dispatcher ??= extractorDispatcher();
+    const res = await undiciFetch(`${config.extractorUrl}/extract-text`, {
       method: "POST",
       body: form,
       signal: controller.signal,
+      dispatcher,
     });
     const body = await res.text();
     let json: ExtractorResult & { error?: string };

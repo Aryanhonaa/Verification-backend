@@ -3,9 +3,9 @@ import { describe, it } from "node:test";
 import { extractWithRetry, isTransientExtractError, shouldRetryExtract } from "./extractRetry.js";
 
 describe("extract retry", () => {
-  it("retries once after fetch failed and returns the second read", async () => {
+  it("retries once after a dropped connection and returns the second read", async () => {
     const results = [
-      { ok: false, error: "fetch failed (UND_ERR_HEADERS_TIMEOUT)" },
+      { ok: false, error: "fetch failed (ECONNRESET)" },
       { ok: true, raw_text: "page text" },
     ];
     let calls = 0;
@@ -17,7 +17,14 @@ describe("extract retry", () => {
     });
     assert.equal(calls, 2);
     assert.equal(out.ok, true);
-    assert.deepEqual(retried, ["fetch failed (UND_ERR_HEADERS_TIMEOUT)"]);
+    assert.deepEqual(retried, ["fetch failed (ECONNRESET)"]);
+  });
+
+  it("does not retry a proxy 502 or a header timeout", () => {
+    assert.equal(isTransientExtractError("Extractor HTTP 502"), false);
+    assert.equal(isTransientExtractError("Extractor HTTP 504"), false);
+    assert.equal(isTransientExtractError("fetch failed (UND_ERR_HEADERS_TIMEOUT)"), false);
+    assert.equal(isTransientExtractError("Extractor HTTP 503"), true);
   });
 
   it("marks it failed after the one retry", async () => {

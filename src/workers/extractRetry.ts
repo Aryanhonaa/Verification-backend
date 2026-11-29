@@ -8,6 +8,9 @@ export type ExtractAttempt = { ok: boolean; error?: string; raw_text?: string };
 export function isTransientExtractError(message: string | null | undefined): boolean {
   if (!message) return false;
   if (/extraction timed out/i.test(message)) return false;
+  // 502 / 504 and the header timeout mean the proxy gave up while OCR was still
+  // running. A second call starts another OCR and blocks the only worker slots.
+  if (/headers_timeout|extractor http 502|extractor http 504/i.test(message)) return false;
   return /fetch failed|ECONNRESET|ECONNREFUSED|EPIPE|ETIMEDOUT|UND_ERR|socket|other side closed|terminated|Extractor HTTP 5\d\d|OCR failed/i.test(
     message,
   );

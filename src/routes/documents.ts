@@ -1,7 +1,7 @@
 import type { FastifyPluginAsync } from "fastify";
 import { DegreeLevel, DocumentType } from "@prisma/client";
 import { config } from "../config.js";
-import { deleteBlob, sha256, storeBlob } from "../lib/blob.js";
+import { deleteBlob, loadBlob, sha256, storeBlob } from "../lib/blob.js";
 import { detectFormatFromBytes } from "../lib/formats.js";
 import { prisma } from "../lib/prisma.js";
 import { getExtractQueue } from "../lib/queues.js";
@@ -239,6 +239,40 @@ export const documentRoutes: FastifyPluginAsync = async (app) => {
     }
 
     return reply.code(201).send({ documentId: doc.id, document: doc });
+  });
+
+  app.post("/cases/:id/documents/:docId/retry", async (req, reply) => {
+    const { id: caseId, docId } = req.params as { id: string; docId: string };
+    const caseRow = await prisma.case.findFirst({
+      where: { id: caseId, clientId: req.clientId },
+    });
+    if (!caseRow) return reply.code(404).send({ error: "Case not found" });
+
+    const doc = await prisma.document.findFirst({
+      where: { id: docId, caseId },
+    });
+    if (!doc) return reply.code(404).send({ error: "Document not found" });
+    if (doc.status === "DONE" && doc.text?.trim()) {
+      return { document: doc };
+    }
+
+    const bytes = await loadBlob(docId);
+    if (!bytes) {
+      return reply.code(409).send({
+        error: "This file expired. Upload it again.",
+      });
+    }
+
+    const updated = await prisma.document.update({
+      where: { id: docId },
+      data: { status: "QUEUED", error: null },
+    });
+    await getExtractQueue().add(
+      "extract",
+      { documentId: docId },
+      { jobId: reextractJobId(docId) },
+    );
+    return { document: updated };
   });
 
   app.delete("/cases/:id/documents/:docId", async (req, reply) => {

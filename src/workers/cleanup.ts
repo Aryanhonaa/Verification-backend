@@ -1,6 +1,11 @@
 import { config } from "../config.js";
+import { loadBlob } from "../lib/blob.js";
+import { reextractJobId } from "../lib/documentSlot.js";
 import { prisma } from "../lib/prisma.js";
 import { getExtractQueue } from "../lib/queues.js";
+
+export const STUCK_EXTRACT_ERROR =
+  "Extraction took too long and was stopped. Use Retry, or upload the file again if Retry says it expired.";
 
 export async function failStuckExtractions(): Promise<number> {
   const cutoff = new Date(
@@ -15,7 +20,7 @@ export async function failStuckExtractions(): Promise<number> {
     },
     data: {
       status: "FAILED",
-      error: "Extraction timed out — please re-upload",
+      error: STUCK_EXTRACT_ERROR,
     },
   });
   return result.count;
@@ -56,4 +61,53 @@ export async function clearOrphanExtractJobs(): Promise<{
     }
   }
   return { removed, counts };
+}
+
+/**
+ * A document left QUEUED or EXTRACTING with no waiting job (the previous
+ * worker died holding the lock). Queue a fresh job when the file is still
+ * in Redis. Documents that already have a waiting job are left for the worker.
+ */
+export async function requeueAbandonedExtractions(): Promise<number> {
+  const queue = getExtractQueue();
+  const pending = await queue.getJobs(["waiting", "delayed"]);
+  const pendingIds = new Set(
+    pending
+      .map((job) =>
+        String((job.data as { documentId?: string } | undefined)?.documentId ?? ""),
+      )
+      .filter(Boolean),
+  );
+  if (pendingIds.size) {
+    // The new worker is about to run these. Restart the 10-minute clock so
+    // boot does not fail a file that has been waiting behind a stuck OCR.
+    await prisma.document.updateMany({
+      where: {
+        id: { in: [...pendingIds] },
+        status: { in: ["QUEUED", "EXTRACTING"] },
+      },
+      data: { status: "QUEUED", error: null },
+    });
+  }
+  const docs = await prisma.document.findMany({
+    where: { status: { in: ["QUEUED", "EXTRACTING"] } },
+    select: { id: true },
+  });
+  let n = 0;
+  for (const doc of docs) {
+    if (pendingIds.has(doc.id)) continue;
+    const blob = await loadBlob(doc.id);
+    if (!blob) continue;
+    await prisma.document.update({
+      where: { id: doc.id },
+      data: { status: "QUEUED", error: null },
+    });
+    await queue.add(
+      "extract",
+      { documentId: doc.id },
+      { jobId: reextractJobId(doc.id) },
+    );
+    n += 1;
+  }
+  return n;
 }
