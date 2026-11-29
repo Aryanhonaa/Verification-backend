@@ -68,14 +68,39 @@ export function isLikelyAcronymMatch(a: string, b: string): boolean {
   return false;
 }
 
-/** Same college with a clipped or extended tail, not two colleges that share a prefix. */
-export function sameInstitution(a: string, b: string): boolean {
+/**
+ * Same name with a location tail added or dropped: "Biju Patnaik University
+ * of Technology" and "…, Odisha". The shorter name needs three or more
+ * significant words, so "University of Technology" alone never matches.
+ */
+export function sameInstitutionIgnoringLocation(a: string, b: string): boolean {
   const left = normalizeInstitutionCore(a);
   const right = normalizeInstitutionCore(b);
   if (!left || !right) return false;
   if (left === right) return true;
   const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
-  return shorter.length >= 20 && longer.includes(shorter);
+  return shorter.split(" ").length >= 3 && longer.startsWith(`${shorter} `);
+}
+
+/** Name before the first comma ("Government College of Technology"). */
+function institutionBody(value: string): string {
+  return normalizeInstitutionCore(value.split(",")[0] ?? "");
+}
+
+/**
+ * One student's yearly cards (same registration): the same college name with
+ * a different location line is one college. A different college name stays
+ * separate.
+ */
+export function sameInstitution(a: string, b: string): boolean {
+  if (sameInstitutionIgnoringLocation(a, b)) return true;
+  const left = normalizeInstitutionCore(a);
+  const right = normalizeInstitutionCore(b);
+  if (!left || !right) return false;
+  const [shorter, longer] = left.length <= right.length ? [left, right] : [right, left];
+  if (shorter.length >= 20 && longer.includes(shorter)) return true;
+  const body = institutionBody(a);
+  return body.split(" ").length >= 3 && body === institutionBody(b);
 }
 
 /** Most frequent spelling, then the longest. */

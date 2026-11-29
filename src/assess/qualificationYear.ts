@@ -13,20 +13,26 @@ function clampYear(n: number): number | null {
 }
 
 const FINAL_EXAM_LABEL =
-  /\b(?:month\s*(?:&|and)\s*year\s+of\s+(?:the\s+)?(?:final\s+)?exam(?:ination)?|date\s+of\s+(?:the\s+)?final\s+exam(?:ination)?|final\s+exam(?:ination)?|date\s+of\s+(?:issue|passing|publication)|issued\s+on|year\s+of\s+(?:passing|award))\b([^.\n]{0,80})/gi;
+  /\b(?:month\s*(?:&|and)\s*year\s+of\s+(?:the\s+)?(?:final\s+)?exam(?:ination)?|date\s+of\s+(?:the\s+)?final\s+exam(?:ination)?|final\s+exam(?:ination)?|date\s+of\s+passing|year\s+of\s+(?:passing|award))\b([^.\n]{0,60})/gi;
 
-/** Year of the final examination, issue date, or passing date. Admission years are ignored. */
-export function finalExamYear(text: string | null | undefined): number | null {
-  if (!text) return null;
+/** Fallback when no final-exam line is printed. */
+const ISSUE_LABEL = /\b(?:date\s+of\s+(?:issue|publication)|issued\s+on)\b([^.\n]{0,60})/gi;
+
+/** The year printed right after the label (the first one, so a later admission year on the same line is ignored). */
+function labelledYear(text: string, label: RegExp): number | null {
   let found: number | null = null;
-  for (const match of text.matchAll(FINAL_EXAM_LABEL)) {
-    const years = [...(match[1] ?? "").matchAll(YEAR_RE)]
-      .map((m) => clampYear(Number(m[1])))
-      .filter((y): y is number => y != null);
-    const year = years.at(-1) ?? null;
+  for (const match of text.matchAll(label)) {
+    const first = (match[1] ?? "").match(/\b((?:19|20)\d{2})\b/);
+    const year = first ? clampYear(Number(first[1])) : null;
     if (year) found = year;
   }
   return found;
+}
+
+/** Year of the final examination or passing; else the issue date. Admission years are ignored. */
+export function finalExamYear(text: string | null | undefined): number | null {
+  if (!text) return null;
+  return labelledYear(text, FINAL_EXAM_LABEL) ?? labelledYear(text, ISSUE_LABEL);
 }
 
 /** Drop "2014-15" admission shorthand when a real completion year is also printed. */

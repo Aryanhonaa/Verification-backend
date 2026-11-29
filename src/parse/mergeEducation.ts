@@ -1,4 +1,5 @@
-import { isLikelyAcronymMatch } from "./institutionMatch.js";
+import { degreeTitleKey } from "./degreeTitleMatch.js";
+import { isLikelyAcronymMatch, sameInstitutionIgnoringLocation } from "./institutionMatch.js";
 import { stripExamBoilerplate } from "./sanitizeExtracted.js";
 import type {
   DocumentTypeLabel,
@@ -76,6 +77,12 @@ function valuesEquivalent(
     b = stripExamBoilerplate(b);
   }
   if (normalizeValue(a) === normalizeValue(b)) {
+    return { match: true };
+  }
+  if (field === "degreeTitle" && degreeTitleKey(a) === degreeTitleKey(b)) {
+    return { match: true };
+  }
+  if (field === "institution" && sameInstitutionIgnoringLocation(a, b)) {
     return { match: true };
   }
   if (field === "institution" && isLikelyAcronymMatch(a, b)) {

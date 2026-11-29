@@ -6,6 +6,7 @@ import { correctOcrEducationText } from "../parse/ocrCorrect.js";
 import { ensureClientNameFromCv } from "../lib/clientName.js";
 import type { DocumentFormat } from "@prisma/client";
 import { LATERAL_FIELD, priorStudyDocumentIds } from "../assess/lateralEntry.js";
+import { extractWithRetry } from "./extractRetry.js";
 
 export type ExtractorResult = {
   ok: boolean;
@@ -39,7 +40,22 @@ export async function processExtractJob(documentId: string): Promise<void> {
       return;
     }
 
-    const result = await callExtractor(bytes, doc.format, doc.originalName);
+    const fileBytes = bytes;
+    const result = await extractWithRetry(
+      () => callExtractor(fileBytes, doc.format, doc.originalName),
+      {
+        retries: 1,
+        delayMs: 5000,
+        onRetry: async (error) => {
+          console.warn(`[extract] doc=${documentId} ${error} — retrying once`);
+          // Fresh updatedAt so the stuck-extract cleanup leaves the retry alone.
+          await prisma.document.update({
+            where: { id: documentId },
+            data: { status: "EXTRACTING", error: null },
+          });
+        },
+      },
+    );
     if (!result.ok || !(result.raw_text ?? "").trim()) {
       await prisma.document.update({
         where: { id: documentId },
@@ -121,7 +137,13 @@ async function callExtractor(
       body: form,
       signal: controller.signal,
     });
-    const json = (await res.json()) as ExtractorResult & { error?: string };
+    const body = await res.text();
+    let json: ExtractorResult & { error?: string };
+    try {
+      json = JSON.parse(body) as ExtractorResult & { error?: string };
+    } catch {
+      return { ok: false, error: `Extractor HTTP ${res.status}` };
+    }
     if (!res.ok) {
       return {
         ok: false,
@@ -130,11 +152,17 @@ async function callExtractor(
     }
     return json;
   } catch (err) {
+    const cause =
+      err instanceof Error && err.cause && typeof err.cause === "object"
+        ? (err.cause as { code?: string; message?: string })
+        : null;
     const message =
       err instanceof Error && err.name === "AbortError"
         ? "Extraction timed out"
         : err instanceof Error
-          ? err.message
+          ? cause?.code || cause?.message
+            ? `${err.message} (${cause.code ?? cause.message})`
+            : err.message
           : String(err);
     return { ok: false, error: message };
   } finally {

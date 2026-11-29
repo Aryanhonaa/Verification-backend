@@ -115,7 +115,7 @@ describe("PBTE result card education read", () => {
 
   it("keeps two different colleges on the same registration as a conflict", () => {
     const cities = [
-      "GOVERNMENT COLLEGE OF TECHNOLOGY, GUJRANWALA",
+      "GOVERNMENT POLYTECHNIC INSTITUTE, GUJRANWALA",
       "GOVERNMENT COLLEGE OF TECHNOLOGY, NIGAR PHATTAK",
     ];
     const labeled = [

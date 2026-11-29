@@ -17,6 +17,7 @@ import {
 import { mergeEducation } from "../parse/mergeEducation.js";
 import {
   alignResultCardSources,
+  applyPrintedCompletionYear,
   completionYearFromSources,
 } from "../parse/resultCardEducation.js";
 import {
@@ -300,10 +301,18 @@ export async function parseEducation(
     };
   }
 
-  sources = alignResultCardSources(
-    sources,
-    new Map(labeled.map((d) => [d.documentId, d.text])),
-  );
+  const levelTexts = new Map(labeled.map((d) => [d.documentId, d.text]));
+  const printed = applyPrintedCompletionYear(sources, levelTexts);
+  printed.forEach((source, i) => {
+    const before = sources[i]?.extract.end ?? null;
+    if (source.extract.end === before) return;
+    const text = levelTexts.get(source.documentId) ?? "";
+    const at = text.search(/final\s+exam|date\s+of\s+(?:issue|passing)/i);
+    console.info(
+      `[parse/education/${degreeLevel}] doc=${source.documentId} end ${before ?? "none"} → ${source.extract.end} from ${JSON.stringify(at >= 0 ? text.slice(Math.max(0, at - 40), at + 80) : "")}`,
+    );
+  });
+  sources = alignResultCardSources(printed, levelTexts);
 
   const merged = mergeEducation(sources);
 

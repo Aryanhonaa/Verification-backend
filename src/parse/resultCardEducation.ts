@@ -1,4 +1,4 @@
-import { parseCompletionYear } from "../assess/qualificationYear.js";
+import { finalExamYear, parseCompletionYear } from "../assess/qualificationYear.js";
 import { combineResultCards, parseResultCard } from "../assess/resultCard.js";
 import { unifyNearInstitutions } from "./institutionMatch.js";
 import type { DocumentTypeLabel, PerSourceEducation } from "./schemas.js";
@@ -43,6 +43,22 @@ export function alignResultCardSources(
           combined.years > 0 ? `${combined.years} years` : source.extract.statedDuration,
       },
     };
+  });
+}
+
+/**
+ * A printed final-examination (or issue) year replaces the reader's end year.
+ * The reader can return the admission year pair (2014-2015 → 2015) instead.
+ */
+export function applyPrintedCompletionYear(
+  sources: PerSourceEducation[],
+  texts: ReadonlyMap<string, string>,
+): PerSourceEducation[] {
+  return sources.map((source) => {
+    if (source.documentType === "CV") return source;
+    const year = finalExamYear(texts.get(source.documentId));
+    if (year == null) return source;
+    return { ...source, extract: { ...source.extract, end: String(year) } };
   });
 }
 
