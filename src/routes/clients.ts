@@ -11,6 +11,8 @@ import {
 } from "../lib/clientSummary.js";
 import { deleteBlob } from "../lib/blob.js";
 import { CLIENT_NAME_FIELD } from "../lib/clientName.js";
+import { FIELD_OF_STUDY_FIELD } from "../assess/awardDetails.js";
+import { caseBusinessDegree } from "../assess/businessDegree.js";
 import { prisma } from "../lib/prisma.js";
 import { getExtractQueue } from "../lib/queues.js";
 import { withCurrentScoring } from "../risk/scoreRisk.js";
@@ -113,6 +115,7 @@ export const clientRoutes: FastifyPluginAsync = async (app) => {
         updatedAt: true,
         targetOccupation: true,
         selectedDegreeLevels: true,
+        engineeringTitledDegree: true,
         qualifications: {
           select: { degreeLevel: true, degreeTitle: true, institution: true },
         },
@@ -121,12 +124,17 @@ export const clientRoutes: FastifyPluginAsync = async (app) => {
           select: { type: true, originalName: true },
         },
         assessment: { select: { anzscoCode: true, resultJson: true } },
-        // Stored client name (CV or transcript text; see lib/clientName.ts).
+        // Stored client name (CV or transcript text; see lib/clientName.ts)
+        // and the field of study per level (business-degree flag).
         fieldSources: {
-          where: { field: CLIENT_NAME_FIELD, degreeLevel: null },
+          where: {
+            OR: [
+              { field: CLIENT_NAME_FIELD, degreeLevel: null },
+              { field: FIELD_OF_STUDY_FIELD },
+            ],
+          },
           orderBy: { id: "asc" },
-          take: 1,
-          select: { finalValue: true },
+          select: { field: true, degreeLevel: true, finalValue: true },
         },
       },
     });
@@ -144,9 +152,19 @@ export const clientRoutes: FastifyPluginAsync = async (app) => {
         assessmentTitle: json?.title,
       });
       const degree = highestDegree(c.qualifications, c.selectedDegreeLevels);
+      const businessDegree = caseBusinessDegree({
+        resultJson: c.assessment?.resultJson,
+        qualifications: c.qualifications,
+        fieldsOfStudy: new Map(
+          c.fieldSources
+            .filter((f) => f.field === FIELD_OF_STUDY_FIELD && f.degreeLevel)
+            .map((f) => [String(f.degreeLevel), f.finalValue]),
+        ),
+        engineeringTitledDegree: c.engineeringTitledDegree,
+      });
       const clientName = resolveClientName({
         caseId: c.id,
-        storedName: c.fieldSources[0]?.finalValue,
+        storedName: c.fieldSources.find((f) => f.field === CLIENT_NAME_FIELD)?.finalValue,
         cvFileName: c.documents.find((d) => d.type === "CV")?.originalName,
         firstFileName: c.documents[0]?.originalName,
       });
@@ -167,6 +185,8 @@ export const clientRoutes: FastifyPluginAsync = async (app) => {
             ? risk.overallPct
             : null,
         documentCount: c.documents.length,
+        manualReview: Boolean(businessDegree),
+        businessDegree,
         verification: verificationOf(review?.status),
         reviewStatus: review?.status ?? null,
         reviewComment: snippet(review?.comment),

@@ -38,6 +38,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ASSOCIATE_FALLBACK_THRESHOLD, NEC_ANZSCO } from "./associateFallback.js";
+import { businessDegreeFlag, type BusinessDegreeFlag } from "./businessDegree.js";
 import { evidenceConfig } from "./evidenceConfig.js";
 import { degreeLevelFromTitle } from "./extractSubjects.js";
 import type { VocationalOccupation } from "./loadRubric.js";
@@ -672,6 +673,7 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
     rule: 1 | 2 | 3 | 4 | 5,
     reason: string,
     usedEval: QualEval | null,
+    businessDegree: BusinessDegreeFlag | null = null,
   ): Gate1Decision => {
     const blocked =
       result === "not_eligible" ? "Gate 1 result is not eligible." : "Gate 1 needs manual review.";
@@ -705,6 +707,7 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
       })),
       creditConversionNote: usedEval?.creditConversion ?? null,
       engineering: usedEval ? usedEval.engineering : null,
+      businessDegree,
       notes,
     };
   };
@@ -759,6 +762,21 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
     );
   }
 
+  // ---- Rule 2 (case-level): business degree --------------------------------
+  // A business Bachelor / Master / Doctorate, with no engineering
+  // qualification on file, goes to manual review instead of opening
+  // Engineering Technologist.
+  const business = businessDegreeOf(evals);
+  if (business) {
+    return finish(
+      "manual_review",
+      2,
+      `Manual review needed: business degree ("${label(business.e)}", matched "${business.flag.keyword}"). It goes to manual review, not automatic scoring.`,
+      business.e,
+      business.flag,
+    );
+  }
+
   // ---- Rule 2 (case-level): unusual study patterns -------------------------
   const engMaster = evals.find((e) => (e.award === "master" || e.award === "doctorate") && e.engineering.decision === "yes");
   const nonEngBachelor = evals.find((e) => (e.award === "bachelor" || e.award === "honours") && e.engineering.decision === "no");
@@ -809,6 +827,19 @@ export function evaluateGate1(input: Gate1Input): Gate1Decision {
   }
 
   return finish("manual_review", 2, "Manual review needed: no rule matched this qualification set.", null);
+}
+
+/** The business degree that sends the case to manual review (none when an engineering qualification is on file). */
+function businessDegreeOf(evals: readonly QualEval[]): { e: QualEval; flag: BusinessDegreeFlag } | null {
+  if (evals.some((e) => e.engineering.decision === "yes")) return null;
+  const degrees = evals
+    .filter((e) => isDegreeAward(e.award))
+    .sort((a, b) => (b.aqf ?? 0) - (a.aqf ?? 0));
+  for (const e of degrees) {
+    const flag = businessDegreeFlag(e.q.title, e.q.fieldOfStudy);
+    if (flag) return { e, flag };
+  }
+  return null;
 }
 
 function outcomeText(e: QualEval, o: Outcome | undefined): string {

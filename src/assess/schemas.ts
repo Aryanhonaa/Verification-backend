@@ -3,6 +3,7 @@ import type { EtTierDetail } from "./etTiers.js";
 import type { DegreeFieldSelection } from "./degreeField.js";
 import type { SpecialisationResult } from "./specialisation.js";
 import type { LateralEntryView } from "./lateralEntry.js";
+import type { BusinessDegreeFlag } from "./businessDegree.js";
 
 export const qualificationTypeSchema = z.enum([
   "bachelor",
@@ -793,6 +794,8 @@ export type Gate1Decision = {
   creditConversionNote?: string | null;
   /** Engineering decision for the qualification that decided the gate (null when none). */
   engineering: EngineeringDecision | null;
+  /** Set when a business degree sent the case to manual review (absent on older results). */
+  businessDegree?: BusinessDegreeFlag | null;
   notes: string[];
 };
 

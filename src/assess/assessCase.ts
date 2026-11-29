@@ -45,6 +45,7 @@ import {
   type RankedCandidate,
 } from "./familyAdjust.js";
 import { evaluateGate1, gateIsOpen, openTracks, TRACK_LABELS, trackForAnzsco } from "./gate1.js";
+import { businessKeyword } from "./businessDegree.js";
 import {
   applyFieldMatchPenalty,
   etOfferedForQualifications,
@@ -331,6 +332,9 @@ export async function assessCase(
     // ET plus degree-title field filter / −15 pp penalty / academic alignment (20 Nov 2026).
     etDegreeField: 2,
     workflowRouting: 1,
+    // businessGate: business-degree manual review (29 Nov 2026); only cases
+    // with a business title re-score once.
+    ...(qualificationInfos.some((q) => businessKeyword(q.title, q.fieldOfStudy)) ? { businessGate: 1 } : {}),
   });
 
   const previous = (caseRow.assessment?.resultJson ?? null) as
@@ -1266,6 +1270,10 @@ export function scoreWithManualSelection(
     return { ...routed, assessorSelected: null };
   }
   if (routed.gate.result !== "manual_review" && !userContinue) {
+    return { ...routed, assessorSelected: null };
+  }
+  // Business degree: only the assessor's manual-review pick is scored, never a Continue lock.
+  if (routed.gate.businessDegree && userContinue) {
     return { ...routed, assessorSelected: null };
   }
   let targeted: { scored: ScoredOccupation[]; gate: Gate1Decision };

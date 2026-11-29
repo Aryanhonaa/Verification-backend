@@ -155,23 +155,78 @@ describe("Rule 1: not eligible", () => {
     assertBlocked(g);
   });
 
-  it("non-engineering Bachelor still opens Engineering Technologist (spec §8)", () => {
+  it("non-engineering (non-business) Bachelor still opens Engineering Technologist (spec §8)", () => {
     const g = gate(
-      [{ level: "bachelor", title: "Bachelor of Business Administration", countedYearsOverride: 4 }],
+      [{ level: "bachelor", title: "Bachelor of Arts", countedYearsOverride: 4 }],
       BUSINESS.map((n) => sub(n)),
     );
     assert.equal(g.result, "open");
     assert.equal(g.rule, 4);
+    assert.equal(g.businessDegree, null);
     assert.deepEqual(openIds(g), ["engineering_technologist:1"]);
     assert.equal(track(g, "professional_engineer").open, false);
     const res = assessExtractedSubjects(BUSINESS.map((n) => sub(n)), {
-      qualifications: [{ level: "bachelor", title: "Bachelor of Business Administration", countedYearsOverride: 4 }],
+      qualifications: [{ level: "bachelor", title: "Bachelor of Arts", countedYearsOverride: 4 }],
     });
     const codes = (res.candidates ?? []).map((c) => c.anzscoCode.replace(/\s+/g, ""));
     assert.ok(codes.includes(ENGINEERING_TECHNOLOGIST_CODE), codes.join(","));
     assert.ok(codes.every((c) => c === ENGINEERING_TECHNOLOGIST_CODE), codes.join(","));
   });
+});
 
+describe("Rule 2: business degree", () => {
+  const bba: QualificationInfo = { level: "bachelor", title: "Bachelor of Business Administration", countedYearsOverride: 4 };
+
+  it("a business Bachelor goes to manual review with the title, keyword and reason", () => {
+    const g = gate([bba], BUSINESS.map((n) => sub(n)));
+    assert.equal(g.result, "manual_review");
+    assert.equal(g.rule, 2);
+    assertBlocked(g);
+    assert.deepEqual(
+      { title: g.businessDegree?.title, field: g.businessDegree?.field, keyword: g.businessDegree?.keyword },
+      { title: "Bachelor of Business Administration", field: null, keyword: "Business Administration" },
+    );
+    assert.match(g.businessDegree!.reason, /manual review, not automatic scoring/);
+    assert.match(g.reason, /business degree/);
+    const res = assessExtractedSubjects(BUSINESS.map((n) => sub(n)), { qualifications: [bba] });
+    assert.equal(res.gate1?.result, "manual_review");
+    assert.deepEqual(res.candidates ?? [], []);
+  });
+
+  it("the field of study can carry the keyword", () => {
+    const g = gate(
+      [{ level: "master", title: "Master of Science", fieldOfStudy: "Finance", countedYearsOverride: 2 }],
+      BUSINESS.map((n) => sub(n, "master")),
+    );
+    assert.equal(g.businessDegree?.keyword, "Finance");
+    assert.equal(g.businessDegree?.field, "Finance");
+  });
+
+  it("an engineering qualification on file, or the engineering-titled tick, means no flag", () => {
+    const withEng = gate(
+      [
+        { level: "bachelor", title: "Bachelor of Engineering (Electrical)", countedYearsOverride: 3 },
+        { level: "master", title: "Master of Business Administration", countedYearsOverride: 2 },
+      ],
+      [...engRows(), ...BUSINESS.map((n) => sub(n, "master"))],
+    );
+    assert.equal(withEng.businessDegree, null);
+    assert.equal(withEng.result, "open");
+    const ticked = gate([bba], BUSINESS.map((n) => sub(n)), true);
+    assert.equal(ticked.businessDegree, null);
+  });
+
+  it("a business diploma stays not eligible (degrees only)", () => {
+    const g = gate(
+      [{ level: "diploma", title: "Diploma of Business", countedYearsOverride: 2 }],
+      BUSINESS.map((n) => sub(n, "diploma")),
+    );
+    assert.equal(g.result, "not_eligible");
+    assert.equal(g.businessDegree, null);
+  });
+});
+
+describe("Rule 1: not eligible (certificate and duration)", () => {
   it("certificate only", () => {
     const g = gate([{ level: "unknown", title: "Certificate IV in Engineering", countedYearsOverride: 1 }], engRows("unknown"));
     assert.equal(g.result, "not_eligible");

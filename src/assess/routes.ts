@@ -2,6 +2,7 @@ import type { FastifyPluginAsync } from "fastify";
 import { z } from "zod";
 import { assessCase, checkOccupationForCase } from "../assess/assessCase.js";
 import { prisma } from "../lib/prisma.js";
+import { businessDegreeOfResult } from "./businessDegree.js";
 import { emAnswersSchema } from "./engineeringManager.js";
 import { engineeringManagerForCase, saveEngineeringManagerAnswers } from "./engineeringManagerStore.js";
 import {
@@ -83,6 +84,11 @@ export const assessRoutes: FastifyPluginAsync = async (app) => {
 
     const occupationPick = body.continueOccupation !== undefined ? body.continueOccupation : body.manualOccupation;
     const occupationSource = body.continueOccupation !== undefined ? "user" : "assessor";
+    if (body.continueOccupation) {
+      const saved = await prisma.assessment.findUnique({ where: { caseId: id }, select: { resultJson: true } });
+      const business = businessDegreeOfResult(saved?.resultJson);
+      if (business) return reply.code(409).send({ error: business.reason });
+    }
     if (occupationPick !== undefined) {
       if (occupationPick === null || occupationPick === "") {
         await saveManualSelection(id, null);

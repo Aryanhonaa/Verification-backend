@@ -443,10 +443,10 @@ describe("D. engineering decision", () => {
     assert.equal(d.decision, "yes");
   });
 
-  it("a non-engineering Bachelor opens Gate 1 as Engineering Technologist only", () => {
+  it("a non-engineering (non-business) Bachelor opens Gate 1 as Engineering Technologist only", () => {
     const rows = [...business, ...CHEM.slice(0, 1).map((n) => sub(n))];
     const quals: QualificationInfo[] = [
-      { level: "bachelor", title: "Bachelor of Business Administration", countedYearsOverride: 4 },
+      { level: "bachelor", title: "Bachelor of Arts", countedYearsOverride: 4 },
     ];
     const { scored, gate } = scoreRoutedOccupations(rows, { workExperienceBoost: false, qualifications: quals });
     assert.equal(gate.result, "open");

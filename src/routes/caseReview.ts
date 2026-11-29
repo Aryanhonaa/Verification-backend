@@ -2,6 +2,8 @@ import type { FastifyPluginAsync, FastifyReply } from "fastify";
 import { Prisma, CaseReviewStatus } from "@prisma/client";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
+import { FIELD_OF_STUDY_FIELD } from "../assess/awardDetails.js";
+import { caseBusinessDegree } from "../assess/businessDegree.js";
 
 /**
  * Step 6 — manual approve / reject decision for a case (the case is the client).
@@ -36,6 +38,30 @@ function sendStorageError(reply: FastifyReply, err: unknown) {
   throw err;
 }
 
+async function businessDegreeForCase(caseId: string) {
+  const row = await prisma.case.findUnique({
+    where: { id: caseId },
+    select: {
+      engineeringTitledDegree: true,
+      qualifications: { select: { degreeLevel: true, degreeTitle: true } },
+      fieldSources: {
+        where: { field: FIELD_OF_STUDY_FIELD },
+        select: { degreeLevel: true, finalValue: true },
+      },
+      assessment: { select: { resultJson: true } },
+    },
+  });
+  if (!row) return null;
+  return caseBusinessDegree({
+    resultJson: row.assessment?.resultJson,
+    qualifications: row.qualifications,
+    fieldsOfStudy: new Map(
+      row.fieldSources.filter((f) => f.degreeLevel).map((f) => [String(f.degreeLevel), f.finalValue]),
+    ),
+    engineeringTitledDegree: row.engineeringTitledDegree,
+  });
+}
+
 export const caseReviewRoutes: FastifyPluginAsync = async (app) => {
   app.get("/cases/:id/review", async (req, reply) => {
     const { id: caseId } = req.params as { id: string };
@@ -44,12 +70,13 @@ export const caseReviewRoutes: FastifyPluginAsync = async (app) => {
       select: { id: true },
     });
     if (!caseRow) return reply.code(404).send({ error: "Case not found" });
+    const businessDegree = await businessDegreeForCase(caseId);
     try {
       const review = await prisma.caseReview.findUnique({
         where: { caseId },
         select: reviewSelect,
       });
-      return { review };
+      return { review, businessDegree };
     } catch (err) {
       return sendStorageError(reply, err);
     }
